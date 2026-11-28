@@ -1,0 +1,11 @@
+{
+  "name": "localtodo-voice-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "firebaseVoice.mjs",
+  "engines": { "node": "22" },
+  "dependencies": {
+    "firebase-functions": "7.4.0"
+  }
+}

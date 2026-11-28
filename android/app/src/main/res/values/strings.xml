@@ -1,4 +1,6 @@
 <resources>
+  <string name="widget_voice_name">Voice command</string>
+  <string name="widget_voice_description">Open voice commands</string>
   <string name="app_name">Local Todo</string>
   <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
   <string name="expo_splash_screen_status_bar_translucent" translatable="false">false</string>

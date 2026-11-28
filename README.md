@@ -211,3 +211,53 @@ interval and reminder schedule intact. Logs are saved with the routine in SQLite
 and included in Google Drive backups and existing Firebase sync.
 
 Run `npm run test:routine-logs` for ordering, migration, persistence, and restore checks.
+
+### Android voice commands
+
+Hold the microphone at the bottom right while speaking and release to process. Recordings shorter than 0.35 seconds and holds that reach 20 seconds are discarded. The same mic can search, open a list, or draft a task.
+
+| Say | Result |
+| --- | --- |
+| “Search for leaky faucet” | Search tasks for those words. |
+| “Bring me House” | Show tasks in House. |
+| “Bring me the important ones in House” | Show House tasks marked High priority. |
+| “Show tasks tagged errands” | Show tasks that have the Errands tag. |
+| “Buy milk, low priority, tag errands” | Draft Buy milk with Low priority and the Errands tag. |
+| “Önümüzdeki üç gün neler var?” | Show scheduled tasks for three days starting tomorrow. |
+| “Bring me what’s next for next week” | Show scheduled tasks for the next Monday through Sunday. |
+| “Bring me this list” | Open the current list when there is one. |
+| “Show my lists” | Open the list and preset browser. |
+| “Fix toulet leaking musluk list House and Grocerie, tomorrow at nine in the morning, repeat weekly” | Draft **Fix the leaking toilet** in House and Groceries with a 09:00 weekly reminder. |
+
+In an existing task’s editor, you can say “set priority to low and add tag errands,” “tarihi 5 Aralık yap,” or “her üç saatte bir rutin yap.” You can also say “open notifications,” “open calendar,” “open settings,” “open backlog,” “show overdue,” “show routines,” “show repeating items,” “scroll down,” or “undo.” Name a task to open, edit, complete, reopen, pin, unpin, or delete it. Deletion opens a confirmation. In the editor, say “rename the title to …,” “set notes to …,” “save draft,” or “go back.” Keep **Auto** selected for mixed Turkish and English. Review and save dictated drafts in the editor. OpenAI voice supports specific and relative reminder dates and times, and daily, weekly, monthly, or yearly repetition.
+
+For Android-wide controls, open **Settings → Voice input → Android Voice Access settings**. Set up the Android Voice Access shortcut to tap named buttons, select numbered controls, scroll, and type on any screen in a supported language. [Android Voice Access commands](https://support.google.com/accessibility/android/answer/6151854).
+
+#### Enable OpenAI voice on Firebase
+
+Use a Firebase project with billing enabled for Cloud Functions. From the repository root, install the function dependencies and sign in with the Firebase CLI.
+
+```sh
+npm ci --prefix server
+npx firebase-tools login
+```
+
+Replace `PROJECT_ID` below with the Firebase project ID. Enter a fresh OpenAI project key when the CLI prompts for `OPENAI_API_KEY`. Generate a separate access token with `openssl rand -hex 32` and enter it when prompted for `VOICE_RELAY_TOKEN`. Keep a copy of that relay token for the Android app.
+
+```sh
+npx firebase-tools functions:secrets:set OPENAI_API_KEY --project PROJECT_ID
+npx firebase-tools functions:secrets:set VOICE_RELAY_TOKEN --project PROJECT_ID
+npx firebase-tools deploy --config firebase.voice.json --only functions:voice --project PROJECT_ID
+```
+
+Copy the HTTPS function URL shown after deployment. On Android, open **Settings → Voice input**, paste the URL and the relay token, and tap **Use OpenAI**. Both mic buttons then use OpenAI. The key stays in [Secret Manager](https://firebase.google.com/docs/functions/config-env#secret_parameters), and Android keeps the relay token in device secure storage.
+
+#### Run the relay on your own server
+
+1. On a server with Node.js 22 or later, set `OPENAI_API_KEY` to your OpenAI project API key. Set `VOICE_RELAY_TOKEN` to a separate random token, for example one generated with `openssl rand -hex 32`. Keep both in the server environment.
+2. Run `node server/voiceRelay.mjs`. It listens on `127.0.0.1:8787` by default. Expose its `POST /voice` route through an HTTPS reverse proxy. `VOICE_RELAY_HOST` and `VOICE_RELAY_PORT` can override the bind settings.
+3. On Android, open **Settings → Voice input**, enter the HTTPS URL (for example, `https://voice.example.com/voice`) and the relay token, then tap **Use OpenAI**. Both mic buttons will use OpenAI. The app keeps the relay token in device secure storage.
+
+The relay sends the recording to `gpt-transcribe` and sends the transcript, list and tag names, current list, and device date and time context to `gpt-6-luna` when interpretation is needed. Both calls use your OpenAI project. `OPENAI_TRANSCRIPTION_MODEL` and `OPENAI_VOICE_PARSER_MODEL` can select compatible models.
+
+**Use offline voice input** disconnects the relay. Offline mode uses multilingual Whisper small and local parsing for common searches, list commands, and single-list task drafts. The first offline use downloads the 190 MB model. Both modes use a temporary app-private recording and remove it after processing.

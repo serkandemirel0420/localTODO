@@ -18,7 +18,8 @@
     "test:list-integrity": "node --no-warnings --test tests/listPresetIntegrity.test.mjs",
     "test:routine-logs": "node --no-warnings --test tests/routineLogs.test.mjs tests/routineLogPersistence.test.mjs",
     "test:biometric-lock": "node --no-warnings --test tests/biometricLock.test.mjs tests/desktopBiometricLock.test.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "postinstall": "patch-package"
   },
   "build": {
     "appId": "com.localtodo.desktop",
@@ -52,6 +53,7 @@
     "@react-native-community/datetimepicker": "8.4.4",
     "@react-native-google-signin/google-signin": "^16.1.2",
     "@shopify/flash-list": "2.0.2",
+    "chrono-node": "^2.10.3",
     "expo": "~54.0.34",
     "expo-auth-session": "~7.0.11",
     "expo-crypto": "~15.0.9",
@@ -63,14 +65,17 @@
     "expo-sqlite": "~16.0.10",
     "expo-web-browser": "~15.0.11",
     "firebase": "^12.15.0",
+    "patch-package": "8.0.1",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "react-native": "0.81.5",
     "react-native-gesture-handler": "~2.28.0",
     "react-native-keyboard-controller": "1.18.5",
     "react-native-reanimated": "~4.1.1",
+    "react-native-safe-area-context": "~5.6.0",
     "react-native-web": "^0.21.0",
-    "react-native-worklets": "0.5.1"
+    "react-native-worklets": "0.5.1",
+    "whisper.rn": "0.7.4"
   },
   "devDependencies": {
     "@types/react": "~19.1.10",

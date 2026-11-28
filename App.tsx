@@ -1,3 +1,18 @@
+import {
+  fetchOpenAIVoiceTodo,
+  matchVoiceTask,
+  OPENAI_VOICE_CONNECTION_KEY,
+  resolveSpokenReminderDate,
+  validateVoiceConnection,
+  type OpenAIVoiceConnection,
+  type VoiceControl,
+  type VoiceDateRange,
+  type VoiceDraftFields,
+  type VoiceLanguage,
+  type VoiceSource,
+} from './src/openAIVoice';
+import { getVoiceAudioContext, shouldProcessVoiceRecording, VOICE_HOLD_LIMIT_SECONDS } from './src/voiceAudio';
+import { fitVoiceTitle, parseOfflineVoiceCommand, parseVoiceTodo } from './src/voiceTodo';
 import { RememberedScrollView, RememberedGestureScrollView } from './src/components/RememberedScrollView';
 import { uiMemoryStore } from './src/storage/uiMemoryStore';
 import { createRoutineLogTapGate } from './src/routineLogTapGate';
@@ -36,6 +51,7 @@ import {
   NativeScrollEvent,
   NativeSyntheticEvent,
   Platform,
+  PermissionsAndroid,
   Pressable,
   SafeAreaView,
   ScrollView,
@@ -59,6 +75,7 @@ import {
   type PanGestureHandlerStateChangeEvent,
 } from 'react-native-gesture-handler';
 import { KeyboardStickyView } from 'react-native-keyboard-controller';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
   ReminderTimeModal,
@@ -271,7 +288,7 @@ import {
   type VisibleTodoListRow,
 } from './src/todoListRows';
 import { getEffectiveTodoDateLabels } from './src/todoDates';
-import { advanceRepeatingTodoAfterDone } from './src/todoRecurrence';
+import { addRepeatInterval, advanceRepeatingTodoAfterDone } from './src/todoRecurrence';
 import {
   addTodoAlarmReceivedListener,
   addTodoAlarmResponseListener,
@@ -1616,7 +1633,7 @@ const ANDROID_STATUS_BAR_INSET = Platform.OS === 'android'
   ? Math.max(StatusBar.currentHeight ?? 0, 24)
   : 0;
 const ANDROID_FULLSCREEN_TOP_MARGIN = Platform.OS === 'android' ? 12 : 0;
-// Android's root content is already inset by the system status bar.
+// Android's dynamic status-bar inset is applied to the header separately.
 const APP_HEADER_TOP_GAP = Platform.OS === 'android' ? 0 : 8;
 const HORIZONTAL_PADDING = 14;
 const FONT_REGULAR = '400' as const;
@@ -2590,12 +2607,14 @@ type CreateCommandGroup =
 type CreateCommandAction =
   | { kind: 'clearDate' }
   | { kind: 'clearSearchFilters' }
+  | { kind: 'clearSearchDateRange' }
   | { kind: 'createList'; value: string }
   | { kind: 'createTag'; value: string }
   | { kind: 'date'; value: string }
   | { kind: 'group'; value: TodoGroupMode }
   | { kind: 'habit'; value: HabitIntervalHours | null }
   | { kind: 'habitItems' }
+  | { kind: 'repeatingItems' }
   | { kind: 'list'; value: string | null }
   | { kind: 'pin' }
   | { kind: 'priority'; value: string }
@@ -2619,6 +2638,7 @@ type CreateCommandSelectionResult = boolean | {
 
 type SearchQuickFilterState = {
   date: string | null;
+  dateRange: VoiceDateRange | null;
   groupMode: TodoGroupMode | null;
   hasHabit: boolean;
   hasReminder: boolean;
@@ -2629,12 +2649,14 @@ type SearchQuickFilterState = {
   pinned: boolean;
   priority: string | null;
   repeat: RepeatPreset | undefined;
+  repeatOnly: boolean;
   sortMode: TodoSortMode | null;
   tags: string[];
 };
 
 const createEmptySearchQuickFilters = (): SearchQuickFilterState => ({
   date: null,
+  dateRange: null,
   groupMode: null,
   hasHabit: false,
   hasReminder: false,
@@ -2645,19 +2667,20 @@ const createEmptySearchQuickFilters = (): SearchQuickFilterState => ({
   pinned: false,
   priority: null,
   repeat: undefined,
+  repeatOnly: false,
   sortMode: null,
   tags: [],
 });
 
 const countSearchQuickFilters = (filters: SearchQuickFilterState): number => (
-  Number(Boolean(filters.date) || filters.noDate) +
+  Number(Boolean(filters.date || filters.dateRange) || filters.noDate) +
   Number(filters.groupMode !== null) +
   Number(filters.hasHabit) +
   Number(filters.hasReminder) +
   Number(Boolean(filters.list) || filters.noList) +
   Number(filters.noPriority || Boolean(filters.priority)) +
   Number(filters.pinned) +
-  Number(filters.repeat !== undefined) +
+  Number(filters.repeatOnly || filters.repeat !== undefined) +
   Number(filters.sortMode !== null) +
   filters.tags.length
 );
@@ -3058,11 +3081,12 @@ const getDefaultCreateDraftFilters = (
 const getCreateTodoFilters = (
   listMenuTree: ListMenuNode[],
   filters: TodoFilters,
+  preserveMultipleLists = false,
 ): SelectedFilters => {
   const fallback = getDefaultCreateDraftFilters(listMenuTree);
   const normalized = normalizeTodoFilters(filters);
   const knownListLabels = new Set(collectListNodeLabels(listMenuTree));
-  const listLabel = normalized.list.find((label) => knownListLabels.has(label));
+  const listLabels = normalized.list.filter((label) => knownListLabels.has(label));
   const hasUnknownListLabel = normalized.list.some((label) => !knownListLabels.has(label));
   const priorityLabel = normalized.priority.find((label) => (
     label !== 'None' && PRIORITY_MENU_ITEMS.includes(label)
@@ -3074,7 +3098,8 @@ const getCreateTodoFilters = (
 
   return {
     date: creatableDateLabel ? [creatableDateLabel] : [],
-    list: listLabel ? [listLabel] : hasUnknownListLabel ? fallback.list : [],
+    list: listLabels.length ? listLabels.slice(0, preserveMultipleLists ? undefined : 1)
+      : hasUnknownListLabel ? fallback.list : [],
     priority: priorityLabel ? [priorityLabel] : [],
     reminder: reminderValues,
     tag: [],
@@ -4525,6 +4550,28 @@ const todoMatchesPreparedFilters = (
   );
 };
 
+const todoHasDateInRange = (
+  todo: Todo, labels: string[], range: VoiceDateRange, now: Date,
+) => labels.some((label) => {
+  const date = resolveDateFilterValueDate(label, now, todo.createdAt);
+  if (!date) return false;
+  const key = toISODateString(date);
+  if (key >= range.start) return key <= range.end;
+  if (todo.done) return false;
+  const { repeat } = decodeTodoReminder(todo.filters.reminder);
+  if (repeat === 'none') return false;
+  if (repeat === 'daily') return true;
+  let occurrence = key;
+  let next = date;
+  while (occurrence < range.start) {
+    next = addRepeatInterval(next, repeat);
+    const advanced = toISODateString(next);
+    if (advanced <= occurrence) return false;
+    occurrence = advanced;
+  }
+  return occurrence <= range.end;
+});
+
 const todoMatchesSearchQuickFilters = (
   todo: Todo,
   filters: SearchQuickFilterState,
@@ -4532,7 +4579,7 @@ const todoMatchesSearchQuickFilters = (
   now = new Date(),
 ): boolean => {
   const reminder = decodeTodoReminder(todo.filters.reminder);
-  const effectiveDateLabels = filters.date || filters.noDate
+  const effectiveDateLabels = filters.date || filters.dateRange || filters.noDate
     ? getEffectiveTodoDateLabels(todo, now)
     : [];
 
@@ -4543,6 +4590,7 @@ const todoMatchesSearchQuickFilters = (
       now,
       todo.createdAt,
     )) &&
+    (!filters.dateRange || todoHasDateInRange(todo, effectiveDateLabels, filters.dateRange, now)) &&
     (!filters.noDate || effectiveDateLabels.length === 0) &&
     (!filters.list || todoMatchesSelectedListFilters(
       [filters.list],
@@ -4559,6 +4607,7 @@ const todoMatchesSearchQuickFilters = (
       filters.repeat === undefined ||
       reminder.repeat === filters.repeat
     ) &&
+    (!filters.repeatOnly || reminder.repeat !== 'none') &&
     (!filters.pinned || todo.pinned)
   );
 };
@@ -5764,6 +5813,7 @@ export default function App() {
 }
 
 function TodoApp() {
+  const safeInsets = useSafeAreaInsets();
   const { state: appLockState } = useBiometricLock();
   const [notificationContent, setNotificationContent] = useState({ routine: false, item: false });
   const [notificationContentReady, setNotificationContentReady] = useState(false);
@@ -5822,6 +5872,7 @@ function TodoApp() {
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [searchMode, setSearchMode] = useState<SearchMode>('item');
+  const [voiceSearchAcrossPresets, setVoiceSearchAcrossPresets] = useState(false);
   const [itemSearchState, setItemSearchState] = useState<{
     ids: string[];
     query: string;
@@ -5864,9 +5915,32 @@ function TodoApp() {
   const [createEditorSoftInputEnabled, setCreateEditorSoftInputEnabled] = useState(true);
   const [createDraftContent, setCreateDraftContent] = useState('');
   const [createDraftText, setCreateDraftText] = useState('');
+  const [voiceStatus, setVoiceStatusState] = useState<'idle' | 'preparing' | 'recording' | 'processing'>('idle');
+  const voiceStatusRef = useRef(voiceStatus);
+  const setVoiceStatus = useCallback((status: typeof voiceStatus) => {
+    voiceStatusRef.current = status;
+    setVoiceStatusState(status);
+  }, []);
+  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>('auto');
+  const [voiceNote, setVoiceNote] = useState('');
+  const [voiceWidgetPrompt, setVoiceWidgetPrompt] = useState(false);
+  const [voiceConnection, setVoiceConnection] = useState<OpenAIVoiceConnection | null>(null);
+  const [voiceConnectionReady, setVoiceConnectionReady] = useState(false);
+  const [voiceSettingsExpanded, setVoiceSettingsExpanded] = useState(false);
+  const [voiceRelayUrl, setVoiceRelayUrl] = useState('');
+  const [voiceRelayToken, setVoiceRelayToken] = useState('');
+  const [voiceSettingsSaving, setVoiceSettingsSaving] = useState(false);
+  const voiceSessionRef = useRef(0);
+  const voiceHoldRef = useRef<VoiceSource | null>(null);
+  const voiceHoldTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceSourceRef = useRef<VoiceSource | null>(null);
+  const voiceActionRef = useRef(false);
+  const voiceWhisperWarmRef = useRef<Promise<import('whisper.rn').WhisperContext> | null>(null);
+  const voiceRequestRef = useRef<AbortController | null>(null);
   const [createDraftPinned, setCreateDraftPinned] = useState(false);
   const [createDraftTags, setCreateDraftTags] = useState<string[]>([]);
   const createDraftCopiesTodoSettingsRef = useRef(false);
+  const voiceDraftExplicitTagsRef = useRef(false);
   const widgetFreshDraftRef = useRef(false);
   const [createCommandPaletteVisible, setCreateCommandPaletteVisible] = useState(false);
   const [createCommandQuery, setCreateCommandQuery] = useState('');
@@ -6485,6 +6559,7 @@ function TodoApp() {
     }
 
     setSearchQuickFilters(createEmptySearchQuickFilters());
+    setVoiceSearchAcrossPresets(false);
   }, [navTab]);
 
   useEffect(() => () => {
@@ -8467,6 +8542,7 @@ function TodoApp() {
     editorReturnRef.current = null;
     const nextFilters = getCopiedTodoFilters(todo);
     createDraftCopiesTodoSettingsRef.current = false;
+    voiceDraftExplicitTagsRef.current = false;
     createCommandRestoreAfterPickerRef.current = false;
     createCommandReturnSelectionRef.current = { end: 0, start: 0 };
     createDraftContentSelectionRef.current = { end: 0, start: 0 };
@@ -9050,6 +9126,7 @@ function TodoApp() {
       createInputFocusTimerRef.current = null;
     }
     createDraftCopiesTodoSettingsRef.current = false;
+    voiceDraftExplicitTagsRef.current = false;
     createCommandRestoreAfterPickerRef.current = false;
     createCommandReturnSelectionRef.current = { end: 0, start: 0 };
     createDraftContentSelectionRef.current = { end: 0, start: 0 };
@@ -9568,8 +9645,8 @@ function TodoApp() {
   );
   const itemSearchViewIsActive = navTab === 'search' && searchMode === 'item';
   const searchQuickViewIsActive = itemSearchViewIsActive && hasSearchQuickFilters;
-  const todoListSortMode = searchQuickViewIsActive && searchQuickFilters.sortMode
-    ? searchQuickFilters.sortMode
+  const todoListSortMode = searchQuickViewIsActive
+    ? searchQuickFilters.sortMode ?? (searchQuickFilters.dateRange ? 'date' : todoListDisplay.sortMode)
     : todoListDisplay.sortMode;
   const todoListGroupMode = searchQuickViewIsActive && searchQuickFilters.groupMode
     ? searchQuickFilters.groupMode
@@ -9755,7 +9832,7 @@ function TodoApp() {
     requiredFilters,
     selectedFilters,
   ]);
-  const itemSearchUsesPresetScope = itemSearchIsPresetScoped && !hasSearchQuickFilters;
+  const itemSearchUsesPresetScope = itemSearchIsPresetScoped && !hasSearchQuickFilters && !voiceSearchAcrossPresets;
 
   const filteredTodoOverride = useMemo<Todo[] | null>(() => {
     if (notificationTodoRevealId) {
@@ -10083,6 +10160,10 @@ function TodoApp() {
       openCreateDrawerFromWidget();
       return;
     }
+    if (route.kind === 'voice') {
+      setVoiceWidgetPrompt(true);
+      return;
+    }
 
     if (route.kind === 'latest') {
       openLatestItemsFromWidget(route.todoId);
@@ -10393,14 +10474,16 @@ function TodoApp() {
     const copiesTodoSettings = createDraftCopiesTodoSettingsRef.current;
     const todoFilters = copiesTodoSettings
       ? cloneTodoFilters(createDraftFilters)
-      : getCreateTodoFilters(listMenuTree, createDraftFilters);
+      : getCreateTodoFilters(listMenuTree, createDraftFilters, true);
     const nextLastCreateTodoFilters = getRememberedCreateDraftFilters(
       listMenuTree,
       todoFilters,
     );
     const createdAt = Date.now();
     const todoTags = normalizeTodoTags(
-      copiesTodoSettings ? createDraftTags : [...createDraftTags, ...selectedFilters.tag],
+      copiesTodoSettings || voiceDraftExplicitTagsRef.current
+        ? createDraftTags
+        : [...createDraftTags, ...selectedFilters.tag],
     );
     const todo = makeTodo(
       text,
@@ -10426,6 +10509,7 @@ function TodoApp() {
       }
     }).catch(() => undefined);
     syncTodoAlarm(todo).catch(() => undefined);
+    createDrawerVisibleRef.current = false;
     Keyboard.dismiss();
     setCreateDrawerVisible(false);
     setCreateDrawerPicker(null);
@@ -10595,6 +10679,77 @@ function TodoApp() {
     submitCreateTodo();
   }, [backToCreateDrawerInput, createDrawerPicker, submitCreateTodo]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    let active = true;
+    void SecureStore.getItemAsync(OPENAI_VOICE_CONNECTION_KEY).then((raw) => {
+      if (!active || !raw) return;
+      const { url, token } = JSON.parse(raw);
+      setVoiceConnection(validateVoiceConnection(url, token));
+    }).catch(() => undefined).finally(() => {
+      if (active) setVoiceConnectionReady(true);
+    });
+    return () => { active = false; };
+  }, []);
+
+  const saveVoiceConnection = useCallback(async (useOpenAI: boolean) => {
+    setVoiceSettingsSaving(true);
+    try {
+      if (useOpenAI) {
+        const connection = validateVoiceConnection(voiceRelayUrl, voiceRelayToken);
+        await SecureStore.setItemAsync(OPENAI_VOICE_CONNECTION_KEY, JSON.stringify(connection));
+        setVoiceConnection(connection);
+      } else {
+        await SecureStore.deleteItemAsync(OPENAI_VOICE_CONNECTION_KEY);
+        setVoiceConnection(null);
+      }
+      setVoiceRelayToken('');
+      Keyboard.dismiss();
+      setVoiceSettingsExpanded(false);
+    } catch (error) {
+      Alert.alert('Voice input', error instanceof Error ? error.message : 'Could not save voice settings.');
+    } finally {
+      setVoiceSettingsSaving(false);
+    }
+  }, [voiceRelayToken, voiceRelayUrl]);
+
+  useEffect(() => {
+    if (!settingsModalVisible) {
+      setVoiceRelayToken('');
+      setVoiceSettingsExpanded(false);
+    }
+  }, [settingsModalVisible]);
+
+  const cancelVoiceInput = useCallback(() => {
+    voiceSessionRef.current += 1;
+    voiceHoldRef.current = null;
+    if (voiceHoldTimeoutRef.current) clearTimeout(voiceHoldTimeoutRef.current);
+    voiceHoldTimeoutRef.current = null;
+    voiceActionRef.current = false;
+    voiceRequestRef.current?.abort();
+    voiceRequestRef.current = null;
+    voiceSourceRef.current = null;
+    const pendingWhisper = voiceWhisperWarmRef.current;
+    voiceWhisperWarmRef.current = null;
+    void pendingWhisper?.then((context) => context.release()).catch(() => undefined);
+    NativeModules.VoiceInput?.cancel();
+    setVoiceStatus('idle');
+  }, [setVoiceStatus]);
+
+  useEffect(() => {
+    if (createDrawerVisible || Platform.OS !== 'android') return;
+    setVoiceNote('');
+    if (voiceSourceRef.current === 'drawer') cancelVoiceInput();
+  }, [cancelVoiceInput, createDrawerVisible]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background' && voiceSourceRef.current) cancelVoiceInput();
+    });
+    return () => subscription.remove();
+  }, [cancelVoiceInput]);
+
   const setCreateDraftFilterValue = useCallback((
     filterKey: FilterKey,
     label: string,
@@ -10686,9 +10841,8 @@ function TodoApp() {
     [createDraftFilters.reminder],
   );
 
-  const createDrawerListLabel = createDraftFilters.list[0] ?? CREATE_DRAWER_NO_LIST_LABEL;
-  const createDrawerListAccessibilityLabel = createDraftFilters.list[0]
-    ? `List: ${createDrawerListLabel}`
+  const createDrawerListAccessibilityLabel = createDraftFilters.list.length
+    ? `Lists: ${createDraftFilters.list.join(', ')}`
     : 'List: No list';
   const createDrawerListPickerOpen = createDrawerPicker === 'list';
   const createDrawerUsesFullScreen = createDrawerExpanded || createCommandPaletteVisible;
@@ -15173,7 +15327,17 @@ function TodoApp() {
     const selectedDateLabels = searchQuickFilters.date
       ? [searchQuickFilters.date]
       : [];
+    const range = searchQuickFilters.dateRange;
     const dateCommands: CreateCommandItem[] = [
+      ...(range ? [{
+        action: { kind: 'clearSearchDateRange' as const },
+        group: 'Date' as const,
+        icon: 'calendar-outline' as const,
+        id: 'search-command-date-range',
+        label: range.start === range.end ? range.start : `${range.start} – ${range.end}`,
+        searchText: 'date range scheduled dates',
+        selected: true,
+      }] : []),
       {
         action: { kind: 'clearDate' },
         group: 'Date',
@@ -15218,7 +15382,9 @@ function TodoApp() {
         ? searchQuickFilters.noPriority
         : searchQuickFilters.priority === label,
     }));
-    const tagCommands: CreateCommandItem[] = availableTodoTags.map((tag) => ({
+    const tagCommands: CreateCommandItem[] = normalizeTodoTags([
+      ...availableTodoTags, ...searchQuickFilters.tags,
+    ]).map((tag) => ({
       action: { kind: 'tag', value: tag },
       group: 'Tags',
       icon: 'pricetags-outline',
@@ -15263,6 +15429,15 @@ function TodoApp() {
         label: 'Habit',
         searchText: 'habit habits all habit items any interval reminder notification schedule',
         selected: searchQuickFilters.hasHabit,
+      },
+      {
+        action: { kind: 'repeatingItems' },
+        group: 'Schedule',
+        icon: 'repeat-outline',
+        id: 'search-command-repeating-items',
+        label: 'Repeating items',
+        searchText: 'all repeating recurring tasks',
+        selected: searchQuickFilters.repeatOnly,
       },
       ...REPEAT_PRESETS.map((preset) => ({
         action: { kind: 'repeat' as const, value: preset.id },
@@ -15343,10 +15518,13 @@ function TodoApp() {
   const applySearchCommand = useCallback((command: CreateCommandItem) => {
     setSearchQuickFilters((current) => {
       switch (command.action.kind) {
+        case 'clearSearchDateRange':
+          return { ...current, dateRange: null };
         case 'clearDate':
           return {
             ...current,
             date: null,
+            dateRange: null,
             noDate: !current.noDate,
           };
         case 'clearSearchFilters':
@@ -15356,6 +15534,7 @@ function TodoApp() {
           return {
             ...current,
             date: current.date === value ? null : value,
+            dateRange: null,
             noDate: false,
           };
         }
@@ -15368,6 +15547,8 @@ function TodoApp() {
           };
         case 'habitItems':
           return { ...current, hasHabit: !current.hasHabit };
+        case 'repeatingItems':
+          return { ...current, repeat: undefined, repeatOnly: !current.repeatOnly };
         case 'list':
           if (command.action.value === null) {
             return {
@@ -15402,6 +15583,7 @@ function TodoApp() {
         case 'repeat':
           return {
             ...current,
+            repeatOnly: false,
             repeat: current.repeat === command.action.value
               ? undefined
               : command.action.value,
@@ -18198,6 +18380,411 @@ function TodoApp() {
     todoSelectMode,
   ]);
 
+  const showVoiceSearch = useCallback((
+    query: string,
+    filters: Partial<SearchQuickFilterState> = {},
+    mode: SearchMode = 'item',
+  ) => {
+    if (settingsModalVisible) closeSettingsModal();
+    if (filterConfigModalVisible) closeFilterConfigModal();
+    closeSearchCommandPalette(false);
+    exitTodoSelectMode();
+    searchQueryValueRef.current = query;
+    setQuery(query);
+    setVoiceSearchAcrossPresets(mode === 'item');
+    setSearchQuickFilters({ ...createEmptySearchQuickFilters(), ...filters });
+    openHeaderSearch({ focusInput: false, mode });
+  }, [
+    closeFilterConfigModal, closeSearchCommandPalette, closeSettingsModal, exitTodoSelectMode,
+    filterConfigModalVisible, openHeaderSearch, settingsModalVisible,
+  ]);
+
+  const applyVoiceControl = useCallback((
+    command: VoiceControl, query: string, list: string | undefined, source: VoiceSource,
+  ) => {
+    if (source === 'drawer') {
+      switch (command) {
+        case 'save_draft':
+          if (!createDraftTextValueRef.current.trim()) throw new Error('Give the task a title before saving.');
+          submitCreateTodo();
+          return;
+        case 'back':
+          goBackInMenu();
+          return;
+        case 'close_draft':
+          closeCreateDrawer();
+          return;
+        case 'rename_draft':
+          if (!query) throw new Error('Say the new title.');
+          createDraftTextValueRef.current = truncateTodoText(query, todoTextMaxLength);
+          setCreateDraftText(createDraftTextValueRef.current);
+          return;
+        case 'set_notes':
+          if (!query) throw new Error('Say the text you want in the notes.');
+          setCreateDraftContent(query);
+          return;
+        default:
+          throw new Error('Try “save draft”, “rename the title”, “set notes”, or “go back” in the editor.');
+      }
+    }
+
+    switch (command) {
+      case 'home': showTodoItems(); return;
+      case 'back': goBackInMenu(); return;
+      case 'new': handleAddTodoPress(); return;
+      case 'settings':
+      case 'calendar':
+      case 'notifications':
+        if (navTab !== command) handleNavTabPress(command);
+        return;
+      case 'filters':
+        if (!listMenuOpen) handleNavTabPress('menu');
+        return;
+      case 'backlog':
+        setBacklogResumeId(null);
+        setBacklogVisible(true);
+        return;
+      case 'undo': undoLastChange(); return;
+      case 'scroll_up':
+      case 'scroll_down':
+        todoListRef.current?.scrollToOffset({
+          animated: true,
+          offset: Math.max(0, actualScrollOffsetY.current + windowHeight * (command === 'scroll_down' ? 0.65 : -0.65)),
+        });
+        return;
+      case 'show_today': showVoiceSearch('', { date: 'Today', list: list ?? null }); return;
+      case 'show_overdue': showVoiceSearch('', { date: OVERDUE_DATE_LABEL, list: list ?? null }); return;
+      case 'show_routines': showVoiceSearch('', { hasHabit: true, list: list ?? null }); return;
+      case 'show_repeating': showVoiceSearch('', { repeatOnly: true, list: list ?? null }); return;
+      case 'show_pinned': showVoiceSearch('', { pinned: true, list: list ?? null }); return;
+      case 'open_task':
+      case 'edit_task':
+      case 'complete_task':
+      case 'reopen_task':
+      case 'pin_task':
+      case 'unpin_task':
+      case 'delete_task': {
+        const available = todosRef.current.filter((todo) => !pendingDeleteIdsRef.current.has(todo.id)
+          && (!list || todoMatchesSelectedListFilters([list], todo.filters.list, listMenuTreeRef.current)));
+        const todo = matchVoiceTask(query, available);
+        if (command === 'open_task') openTodoDetailModal(todo.id);
+        if (command === 'edit_task') openTodoEditor(todo);
+        if (command === 'complete_task' || command === 'reopen_task') setTodoDone(todo.id, command === 'complete_task');
+        if (command === 'pin_task' || command === 'unpin_task') updateTodoPinnedForIds([todo.id], command === 'pin_task');
+        if (command === 'delete_task') {
+          Alert.alert('Delete task?', todo.text, [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete', style: 'destructive', onPress: () => deleteTodo(todo.id) },
+          ]);
+        }
+        return;
+      }
+      default:
+        throw new Error('Open the task editor to use that command.');
+    }
+  }, [
+    closeCreateDrawer, deleteTodo, goBackInMenu, handleAddTodoPress, handleNavTabPress, listMenuOpen, navTab,
+    openTodoDetailModal, openTodoEditor, setTodoDone, showTodoItems, showVoiceSearch, submitCreateTodo,
+    todoTextMaxLength, undoLastChange, updateTodoPinnedForIds, windowHeight,
+  ]);
+
+  const resolveVoiceTags = useCallback((tags: string[], tagMode: VoiceDraftFields['tagMode']) => {
+    const known = normalizeCustomTags([...customTagsRef.current, ...todosRef.current.flatMap((todo) => todo.tags)]);
+    const selected = tags.filter((tag) => known.some((item) => item.toLocaleLowerCase() === tag.toLocaleLowerCase()));
+    const missing = tags.filter((tag) => !selected.includes(tag));
+    const update = (chosen: string[]) => {
+      if (!chosen.length) return;
+      setCreateDraftTags((current) => {
+        if (tagMode === 'replace') return normalizeTodoTags(chosen);
+        if (tagMode === 'remove') {
+          const remove = new Set(chosen.map((tag) => tag.toLocaleLowerCase()));
+          return current.filter((tag) => !remove.has(tag.toLocaleLowerCase()));
+        }
+        return normalizeTodoTags([...current, ...chosen]);
+      });
+    };
+    if (!missing.length) { update(selected); return; }
+    if (tagMode !== 'replace') update(selected);
+    const ask = (index: number, chosen: string[]) => {
+      if (index >= missing.length) {
+        if (tagMode === 'replace') update([...selected, ...chosen]);
+        return;
+      }
+      const tag = missing[index];
+      const key = normalizeTodoText(tag);
+      const similar = known.find((item) => {
+        const candidate = normalizeTodoText(item);
+        return key.length >= 3 && (candidate.includes(key) || key.includes(candidate));
+      });
+      const buttons: Array<{ text: string; style?: 'cancel'; onPress?: () => void }> = [
+        { text: 'Skip', style: 'cancel', onPress: () => ask(index + 1, chosen) },
+      ];
+      if (similar) buttons.push({ text: `Use ${similar}`, onPress: () => {
+        if (tagMode !== 'replace') update([similar]);
+        ask(index + 1, [...chosen, similar]);
+      } });
+      if (tagMode !== 'remove') buttons.push({ text: `Create ${tag}`, onPress: () => {
+        const next = normalizeCustomTags([...customTagsRef.current, tag]);
+        customTagsRef.current = next;
+        setCustomTags(next);
+        persistCustomTags(next);
+        if (tagMode !== 'replace') update([tag]);
+        ask(index + 1, [...chosen, tag]);
+      } });
+      Alert.alert('Tag not found', `“${tag}” is not in your tags.`, buttons, { cancelable: false });
+    };
+    ask(0, []);
+  }, [persistCustomTags]);
+
+  const applyVoiceFields = useCallback((fields: VoiceDraftFields, useDeviceClock: boolean) => {
+    const clear = new Set(fields.clear);
+    if (fields.priority) setCreateDraftPriorityFromPicker(fields.priority !== 'None');
+    if (fields.pinned !== undefined) setCreateDraftPinned(fields.pinned);
+    if (fields.notes !== undefined || clear.has('notes')) setCreateDraftContent(fields.notes ?? '');
+    if (clear.has('tags')) setCreateDraftTags([]);
+    if (fields.tags?.length) resolveVoiceTags(fields.tags, fields.tagMode);
+    const knownLists = new Set(collectListNodeLabels(listMenuTreeRef.current));
+    const lists = fields.lists?.filter((label) => knownLists.has(label)) ?? [];
+    const now = new Date();
+    setCreateDraftFilters((current) => {
+      const existing = decodeTodoReminder(current.reminder);
+      const repeat = fields.repeat ?? (clear.has('repeat') ? 'none' : existing.repeat);
+      const date = useDeviceClock && !clear.has('date')
+        ? resolveSpokenReminderDate(fields.date, fields.time, repeat, now)
+        : fields.date;
+      const hasReminderEdit = fields.habit || fields.time || fields.repeat || clear.has('reminder')
+        || clear.has('routine') || clear.has('repeat');
+      const habitHours = fields.habit
+        ?? (fields.time || fields.repeat || clear.has('routine') ? null : existing.habitHours);
+      return {
+        ...current,
+        date: date ? [date] : clear.has('date') ? [] : current.date,
+        list: lists.length ? lists : clear.has('lists') ? [] : current.list,
+        priority: fields.priority ? (fields.priority === 'None' ? [] : [fields.priority]) : current.priority,
+        reminder: hasReminderEdit ? encodeTodoReminder({
+          habitHours,
+          habitNotificationsEnabled: habitHours && existing.habitHours ? existing.habitNotificationsEnabled : true,
+          time: habitHours ? null : fields.time ?? (clear.has('reminder') ? null : existing.time),
+          repeat: habitHours ? 'none' : repeat,
+        }) : current.reminder,
+      };
+    });
+  }, [resolveVoiceTags]);
+
+  const handleVoiceHold = useCallback(async (source: VoiceSource, held: boolean) => {
+    if (held) {
+      if (voiceStatusRef.current !== 'idle' || !voiceConnectionReady) return;
+      voiceHoldRef.current = source;
+    } else {
+      if (voiceHoldRef.current !== source) return;
+      voiceHoldRef.current = null;
+      if (voiceHoldTimeoutRef.current) clearTimeout(voiceHoldTimeoutRef.current);
+      voiceHoldTimeoutRef.current = null;
+      if (voiceStatusRef.current !== 'recording') return;
+    }
+    if (voiceActionRef.current) return;
+    const session = voiceSessionRef.current;
+    const isCurrent = () => session === voiceSessionRef.current
+      && (source === 'navigation' || createDrawerVisibleRef.current);
+    if (!held) {
+      if (voiceSourceRef.current !== source) return;
+      voiceActionRef.current = true;
+      setVoiceStatus('processing');
+      const pendingWhisper = voiceWhisperWarmRef.current;
+      voiceWhisperWarmRef.current = null;
+      let audioPath = '';
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      try {
+        audioPath = await NativeModules.VoiceInput.stop();
+        if (!isCurrent()) return;
+        const seconds: number = await NativeModules.VoiceInput.recordingDuration(audioPath);
+        if (!isCurrent() || !shouldProcessVoiceRecording(seconds)) return;
+        const knownLists = collectListNodeLabels(listMenuTreeRef.current);
+        const selectedLists = selectedFiltersRef.current.list;
+        const visibleList = (navTab === 'search' && searchMode === 'item' ? searchQuickFilters.list : null)
+          ?? (selectedLists.length === 1 ? selectedLists[0] : null);
+        const currentList = visibleList && knownLists.includes(visibleList) ? visibleList : null;
+        let parsed;
+        if (voiceConnection) {
+          const controller = new AbortController();
+          voiceRequestRef.current = controller;
+          timeout = setTimeout(() => controller.abort(), 70_000);
+          const knownTags = normalizeTodoTags([
+            ...customTagsRef.current,
+            ...todosRef.current.flatMap((todo) => todo.tags),
+          ]);
+          parsed = await fetchOpenAIVoiceTodo(
+            voiceConnection, audioPath, voiceLanguage, source, knownLists, currentList, knownTags, todoTextMaxLength, controller.signal,
+          );
+        } else {
+          if (!pendingWhisper) throw new Error('The offline speech model was unavailable. Try again.');
+          const context = await pendingWhisper;
+          if (!isCurrent()) return;
+          const { result } = await context.transcribe(audioPath, {
+            language: voiceLanguage, maxThreads: 4, audioCtx: getVoiceAudioContext(seconds),
+          }).promise;
+          if (!isCurrent()) return;
+          const transcript = result.trim();
+          if (!/[\p{L}\p{N}]/u.test(transcript)) throw new Error('No speech was recognized. Please try again.');
+          const command = parseOfflineVoiceCommand(transcript, knownLists, currentList, source);
+          if (command) {
+            parsed = command;
+          } else {
+            const { list, ...offline } = parseVoiceTodo(transcript, knownLists);
+            const offlineDraft = { ...offline, action: 'create' as const, transcript, lists: list ? [list] : [], note: '' };
+            parsed = offlineDraft;
+          }
+        }
+        if (!isCurrent()) return;
+        if (parsed.action === 'update_draft') {
+          if (source !== 'drawer') throw new Error('Open the task editor to change task settings.');
+          voiceDraftExplicitTagsRef.current = true;
+          applyVoiceFields(parsed, Boolean(voiceConnection));
+          setVoiceNote(parsed.note);
+          return;
+        }
+        if (parsed.action !== 'create') {
+          if (source === 'navigation' && createDrawerVisibleRef.current) {
+            throw new Error('Close the task editor to continue.');
+          }
+          if ('list' in parsed && parsed.list && !collectListNodeLabels(listMenuTreeRef.current).includes(parsed.list)) {
+            throw new Error('That list has changed. Say its current name and try again.');
+          }
+          if (parsed.action === 'control') {
+            applyVoiceControl(parsed.command, parsed.query, parsed.list, source);
+          } else {
+            if (source === 'drawer') closeCreateDrawer();
+            if (parsed.action === 'show_lists') {
+              showVoiceSearch('', {}, 'preset');
+            } else {
+              const priority = 'priority' in parsed ? parsed.priority : parsed.highPriority ? 'High' : undefined;
+              showVoiceSearch(parsed.query ?? '', {
+                list: parsed.list ?? null,
+                priority: priority && priority !== 'None' ? priority : null,
+                noPriority: priority === 'None',
+                tags: 'tags' in parsed ? parsed.tags ?? [] : [],
+                dateRange: 'dateRange' in parsed ? parsed.dateRange ?? null : null,
+              });
+            }
+          }
+          return;
+        }
+        if (!parsed.title) {
+          Alert.alert('No title recognized', `Please try again. Heard: ${parsed.transcript}`);
+          return;
+        }
+        let previousTitle = source === 'drawer' ? createDraftTextValueRef.current.trim() : '';
+        if (source === 'navigation') {
+          await uiMemoryStore.ready();
+          if (!isCurrent()) return;
+          const draft = uiMemoryStore.draft();
+          if (createDrawerVisibleRef.current) {
+            Alert.alert('Voice input', 'Close the open editor before creating another item.');
+            return;
+          }
+          previousTitle = draft?.text.trim() ?? '';
+          closeSettingsModal();
+          await openCreateDrawer();
+          if (!isCurrent() || !createDrawerVisibleRef.current) return;
+          createDrawerFocusPendingRef.current = false;
+          Keyboard.dismiss();
+        }
+        const { title, overflow } = fitVoiceTitle(previousTitle, parsed.title, todoTextMaxLength, Boolean(parsed.date));
+        createDraftTextValueRef.current = title;
+        setCreateDraftText(title);
+        voiceDraftExplicitTagsRef.current = true;
+        const notes = 'notes' in parsed ? parsed.notes : undefined;
+        applyVoiceFields({ ...parsed, notes: undefined }, Boolean(voiceConnection));
+        if (notes || overflow) {
+          setCreateDraftContent((current) => [current.trim(), notes?.trim(), overflow]
+            .filter(Boolean).join('\n\n'));
+        }
+        setVoiceNote(parsed.note);
+      } catch (error) {
+        if (isCurrent()) {
+          const message = voiceRequestRef.current?.signal.aborted
+            ? 'The OpenAI voice request timed out. Please try again.'
+            : error instanceof Error ? error.message : 'Transcription failed.';
+          Alert.alert('Voice input', message);
+        }
+      } finally {
+        clearTimeout(timeout);
+        if (audioPath) NativeModules.VoiceInput.deleteRecording(audioPath);
+        void pendingWhisper?.then((context) => context.release()).catch(() => undefined);
+        if (session === voiceSessionRef.current) {
+          voiceRequestRef.current = null;
+          voiceSourceRef.current = null;
+          voiceActionRef.current = false;
+          setVoiceStatus('idle');
+        }
+      }
+      return;
+    }
+    voiceActionRef.current = true;
+    voiceSourceRef.current = source;
+    setVoiceStatus('preparing');
+    setVoiceNote('');
+    let started = false;
+    try {
+      const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
+      const hasPermission = await PermissionsAndroid.check(permission);
+      if (!isCurrent() || voiceHoldRef.current !== source) return;
+      if (!hasPermission) {
+        const granted = await PermissionsAndroid.request(permission);
+        if (isCurrent() && granted !== PermissionsAndroid.RESULTS.GRANTED) {
+          Alert.alert('Microphone permission', 'Allow microphone access to use voice input.');
+        }
+        return;
+      }
+      Keyboard.dismiss();
+      const modelPath: string | null = voiceConnection ? null : await NativeModules.VoiceInput.prepareModel();
+      if (!isCurrent() || voiceHoldRef.current !== source) return;
+      await NativeModules.VoiceInput.start();
+      if (!isCurrent() || voiceHoldRef.current !== source) {
+        if (session === voiceSessionRef.current) NativeModules.VoiceInput.cancel();
+        return;
+      }
+      if (modelPath) {
+        const pendingWhisper = import('whisper.rn').then(({ initWhisper }) => (
+          initWhisper({ filePath: modelPath, useGpu: false })
+        ));
+        voiceWhisperWarmRef.current = pendingWhisper;
+        void pendingWhisper.catch(() => undefined);
+      }
+      started = true;
+      setVoiceStatus('recording');
+      voiceHoldTimeoutRef.current = setTimeout(() => {
+        if (voiceHoldRef.current !== source || voiceStatusRef.current !== 'recording') return;
+        cancelVoiceInput();
+        Alert.alert('Voice recording cancelled', 'Hold the microphone to speak, then release within 20 seconds.');
+      }, VOICE_HOLD_LIMIT_SECONDS * 1000);
+    } catch (error) {
+      if (isCurrent()) {
+        Alert.alert('Voice input', error instanceof Error ? error.message : 'Could not start voice input.');
+      }
+    } finally {
+      if (session === voiceSessionRef.current) {
+        voiceActionRef.current = false;
+        if (!started) {
+          voiceHoldRef.current = null;
+          voiceSourceRef.current = null;
+          setVoiceStatus('idle');
+        }
+      }
+    }
+  }, [
+    applyVoiceControl, applyVoiceFields, cancelVoiceInput, closeCreateDrawer, closeSettingsModal, navTab, openCreateDrawer,
+    searchMode, searchQuickFilters.list, setVoiceStatus, showVoiceSearch, todoTextMaxLength,
+    voiceConnection, voiceConnectionReady, voiceLanguage,
+  ]);
+
+  useEffect(() => {
+    if (!voiceWidgetPrompt || !appLockState.ready || appLockState.locked || !startupDataReady || !voiceConnectionReady) return;
+    setVoiceWidgetPrompt(false);
+    void handleVoiceHold('navigation', true);
+    setTimeout(() => { void handleVoiceHold('navigation', false); }, 8_000);
+  }, [voiceWidgetPrompt, appLockState.ready, appLockState.locked, startupDataReady, voiceConnectionReady, handleVoiceHold]);
+
   useEffect(() => {
     if (navTab !== 'search') {
       return undefined;
@@ -20911,7 +21498,7 @@ function TodoApp() {
       >
         <StatusBar barStyle="dark-content" />
         <View style={styles.screen}>
-        <View style={styles.appHeader}>
+        <View style={[styles.appHeader, Platform.OS === 'android' && { marginTop: safeInsets.top }]}>
           {todoSelectMode ? (
             <Pressable
               accessibilityRole="button"
@@ -21578,6 +22165,15 @@ function TodoApp() {
 
         </View>
 
+        {voiceWidgetPrompt && appLockState.ready && !appLockState.locked ? (
+          <View style={{ position: 'absolute', bottom: BOTTOM_NAV_RESERVED_HEIGHT + 12, right: 16,
+            backgroundColor: '#293C35', borderRadius: 12, padding: 12, maxWidth: 250 }}>
+            <Text style={{ color: 'white' }}>Hold the microphone below to speak.</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss voice widget prompt"
+              onPress={() => setVoiceWidgetPrompt(false)}><Text style={{ color: 'white', marginTop: 6 }}>Dismiss</Text></Pressable>
+          </View>
+        ) : null}
+
         {undoToastEntry ? (
           <View style={styles.todoUndoToastLayer}>
             <Pressable
@@ -21696,6 +22292,7 @@ function TodoApp() {
               accessibilityRole="button"
               accessibilityHint="Opens the new todo drawer"
               accessibilityLabel="Add todo"
+              disabled={voiceStatus !== 'idle' && Platform.OS === 'android'}
               onPress={handleAddTodoPress}
               style={({ pressed }) => [
                 styles.bottomNavItem,
@@ -21709,6 +22306,25 @@ function TodoApp() {
                 style={styles.bottomNavAddIcon}
               />
             </Pressable>
+            {Platform.OS === 'android' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Voice command"
+                accessibilityHint="Hold to speak. Release to process a command."
+                accessibilityState={{ busy: voiceStatus === 'processing' || voiceStatus === 'preparing' }}
+                disabled={!voiceConnectionReady}
+                onPressIn={() => { void handleVoiceHold('navigation', true); }}
+                onPressOut={() => { void handleVoiceHold('navigation', false); }}
+                style={({ pressed }) => [styles.bottomNavItem, pressed && styles.bottomNavItemPressed]}
+              >
+                <Ionicons
+                  color={voiceStatus === 'recording' ? '#D14A42' : NAV_ACCENT}
+                  name={voiceStatus === 'recording' ? 'mic'
+                    : voiceStatus === 'idle' ? 'mic-outline' : 'hourglass-outline'}
+                  size={25}
+                />
+              </Pressable>
+            ) : null}
           </View>
         </View>
 
@@ -23315,7 +23931,7 @@ function TodoApp() {
 
                           return isNoListPickerItem
                             ? createDraftFilters.list.length === 0
-                            : createDraftFilters.list[0] === label;
+                            : createDraftFilters.list.includes(label);
                         })();
                       const displayLabel = isNoListPickerItem
                         ? CREATE_DRAWER_NO_LIST_LABEL
@@ -23540,7 +24156,53 @@ function TodoApp() {
                           value={createDraftText}
                         />
                       ) : null}
+                      {Platform.OS === 'android' && !createCommandPaletteVisible ? (
+                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                          <Pressable accessibilityRole="button" accessibilityLabel={`Voice language: ${voiceLanguage}. Tap to change.`}
+                            disabled={voiceStatus !== 'idle'} onPress={() => setVoiceLanguage((current) => current === 'auto' ? 'tr' : current === 'tr' ? 'en' : 'auto')}
+                            style={{ paddingVertical: 8, paddingHorizontal: 3 }}>
+                            <Text style={{ color: '#5F6368', fontSize: 12 }}>{voiceLanguage === 'auto' ? 'Auto' : voiceLanguage.toUpperCase()}</Text>
+                          </Pressable>
+                          <Pressable accessibilityRole="button" accessibilityLabel="Voice input"
+                            accessibilityHint="Hold to speak. Release to process a command."
+                            disabled={!voiceConnectionReady}
+                            onPressIn={() => { void handleVoiceHold('drawer', true); }}
+                            onPressOut={() => { void handleVoiceHold('drawer', false); }}
+                            hitSlop={8} style={{ padding: 8 }}>
+                            <Ionicons name={voiceStatus === 'recording' ? 'mic' : 'mic-outline'} color={voiceStatus === 'recording' ? '#D14A42' : '#5F6368'} size={24} />
+                          </Pressable>
+                        </View>
+                      ) : null}
                     </View>
+                    {voiceStatus !== 'idle' ? (
+                      <Text accessibilityLiveRegion="polite" style={{ color: '#5F6368', fontSize: 13, paddingBottom: 6 }}>
+                        {voiceStatus === 'preparing' ? (voiceConnection ? 'Preparing microphone…' : 'Preparing offline speech model…')
+                          : voiceStatus === 'recording' ? 'Listening… Release the microphone when finished.'
+                            : voiceConnection ? 'Transcribing and parsing with OpenAI…' : 'Transcribing on this device…'}
+                      </Text>
+                    ) : null}
+                    {!createCommandPaletteVisible && !createDrawerEditingTodoId && createDraftFilters.list.length > 1 ? (
+                      <Text style={styles.settingsRowSubtitle}>{createDraftFilters.list.join(', ')}</Text>
+                    ) : null}
+                    {!createCommandPaletteVisible && voiceNote ? (
+                      <Text accessibilityLiveRegion="polite" style={styles.settingsRowSubtitle}>{voiceNote}</Text>
+                    ) : null}
+                    {!createCommandPaletteVisible && createDrawerReminder.habitHours ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Routine ${formatHabitIntervalLabel(createDrawerReminder.habitHours)}. Change routine interval.`}
+                        onPress={openCreateHabitModal}
+                        style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center',
+                          gap: 6, paddingVertical: 5, paddingHorizontal: 9, marginBottom: 6,
+                          backgroundColor: '#EAF4ED', borderRadius: 12 }}
+                      >
+                        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#2F8055' }} />
+                        <Ionicons name="repeat-outline" size={15} color="#2F8055" />
+                        <Text style={{ color: '#2F8055', fontSize: 13, fontWeight: '600' }}>
+                          {formatHabitIntervalLabel(createDrawerReminder.habitHours)}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                     {createCommandPaletteVisible ? (
                       <CreateCommandPalette
                         commands={createCommandItems}
@@ -23969,6 +24631,84 @@ function TodoApp() {
               style={styles.settingsBody}
             >
               <BiometricLockSetting />
+              {Platform.OS === 'android' ? (
+                <View style={styles.settingsCard}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: voiceSettingsExpanded, disabled: !voiceConnectionReady }}
+                    disabled={!voiceConnectionReady}
+                    onPress={() => {
+                      setVoiceRelayUrl(voiceConnection?.url ?? '');
+                      setVoiceRelayToken('');
+                      setVoiceSettingsExpanded((current) => !current);
+                    }}
+                    style={styles.settingsOptionRow}
+                  >
+                    <View style={styles.settingsRowTextWrap}>
+                      <Text style={styles.settingsRowTitle}>Voice input</Text>
+                      <Text style={styles.settingsRowSubtitle}>
+                        {voiceConnection ? 'OpenAI transcribes recordings and interprets voice commands.' : 'Whisper transcribes recordings on this device.'}
+                      </Text>
+                    </View>
+                    <Text style={styles.settingsOptionValue}>{voiceConnection ? 'OpenAI' : 'Offline'}</Text>
+                  </Pressable>
+                  {voiceSettingsExpanded ? (
+                    <View style={{ gap: 8, padding: 12 }}>
+                      <Text style={styles.settingsRowSubtitle}>
+                        OpenAI mode sends your recording, list names, and tag names to your voice relay for speech recognition and parsing.
+                      </Text>
+                      <TextInput
+                        accessibilityLabel="Voice relay URL"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        keyboardType="url"
+                        onChangeText={setVoiceRelayUrl}
+                        placeholder="https://your-relay.example/voice"
+                        style={styles.settingsAddListInput}
+                        value={voiceRelayUrl}
+                      />
+                      <TextInput
+                        accessibilityLabel="Voice relay access token"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        onChangeText={setVoiceRelayToken}
+                        placeholder="Relay access token"
+                        secureTextEntry
+                        style={styles.settingsAddListInput}
+                        value={voiceRelayToken}
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        disabled={voiceSettingsSaving}
+                        onPress={() => { void saveVoiceConnection(true); }}
+                        style={styles.settingsPrimaryButton}
+                      >
+                        <Text style={styles.settingsPrimaryButtonText}>Use OpenAI</Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => {
+                          void Linking.sendIntent('android.settings.ACCESSIBILITY_SETTINGS')
+                            .catch(() => Alert.alert('Voice Access', 'Open Android Settings → Accessibility → Voice Access.'));
+                        }}
+                        style={styles.settingsRestoreButton}
+                      >
+                        <Text style={styles.settingsRestoreButtonText}>Android Voice Access settings</Text>
+                      </Pressable>
+                      {voiceConnection ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={voiceSettingsSaving}
+                          onPress={() => { void saveVoiceConnection(false); }}
+                          style={styles.settingsRestoreButton}
+                        >
+                          <Text style={styles.settingsRestoreButtonText}>Use offline voice input</Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
+              ) : null}
               <View style={styles.settingsCard}>
                 {(['routine', 'item'] as const).map((kind) => (
                   <Pressable key={kind} accessibilityRole="switch"

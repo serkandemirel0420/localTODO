@@ -9,7 +9,7 @@ class ExactAlarmPackage : ReactPackage {
   @Suppress("OVERRIDE_DEPRECATION")
   override fun createNativeModules(
     reactContext: ReactApplicationContext,
-  ): List<NativeModule> = listOf(ExactAlarmModule(reactContext))
+  ): List<NativeModule> = listOf(ExactAlarmModule(reactContext), VoiceInputModule(reactContext))
 
   override fun createViewManagers(
     reactContext: ReactApplicationContext,

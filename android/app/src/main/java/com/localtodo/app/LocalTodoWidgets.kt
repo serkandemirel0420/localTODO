@@ -161,6 +161,12 @@ private object LocalTodoWidgetUpdater {
     manager.updateAppWidget(appWidgetId, views)
   }
 
+  fun updateVoiceWidget(context: Context, manager: AppWidgetManager, appWidgetId: Int) {
+    val views = RemoteViews(context.packageName, R.layout.widget_voice)
+    views.setOnClickPendingIntent(R.id.widget_voice_root, createAppPendingIntent(context, appWidgetId, "voice"))
+    manager.updateAppWidget(appWidgetId, views)
+  }
+
   fun updateLatestItemWidget(
     context: Context,
     manager: AppWidgetManager,
@@ -332,6 +338,12 @@ class NewItemWidgetProvider : AppWidgetProvider() {
         LocalTodoWidgetUpdater.updateNewItemWidget(context, appWidgetManager, appWidgetId)
       }
     }
+  }
+}
+
+class VoiceWidgetProvider : AppWidgetProvider() {
+  override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+    ids.forEach { LocalTodoWidgetUpdater.updateVoiceWidget(context, manager, it) }
   }
 }
 

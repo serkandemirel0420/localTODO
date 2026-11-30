@@ -7,12 +7,20 @@ import {
   type OpenAIVoiceConnection,
   type VoiceControl,
   type VoiceDateRange,
+  type VoiceDraftContext,
   type VoiceDraftFields,
   type VoiceLanguage,
+  type VoicePriority,
+  type VoiceRecentTaskContext,
   type VoiceSource,
 } from './src/openAIVoice';
-import { getVoiceAudioContext, shouldProcessVoiceRecording, VOICE_HOLD_LIMIT_SECONDS } from './src/voiceAudio';
-import { fitVoiceTitle, parseOfflineVoiceCommand, parseVoiceTodo } from './src/voiceTodo';
+import {
+  formatLiveTranscriptDisplay,
+  startLiveVoiceTranscription,
+  type LiveVoiceSnapshot,
+} from './src/liveVoiceTranscription';
+import { getVoiceAudioContext, shouldProcessVoiceRecording } from './src/voiceAudio';
+import { parseOfflineVoiceCommand, parseVoiceTodo } from './src/voiceTodo';
 import { RememberedScrollView, RememberedGestureScrollView } from './src/components/RememberedScrollView';
 import { uiMemoryStore } from './src/storage/uiMemoryStore';
 import { createRoutineLogTapGate } from './src/routineLogTapGate';
@@ -23,6 +31,7 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { makeRedirectUri, TokenResponse } from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import React, {
   useCallback,
@@ -32,8 +41,10 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   AppState,
   type AppStateStatus,
@@ -136,7 +147,6 @@ import {
   cloneTodo,
   cloneTodoFilters,
   formatTagLabel,
-  getTodoTextMaxLength,
   makeTodo,
   formatTodoContentCheckboxShortcuts,
   normalizeTodoContent,
@@ -148,7 +158,6 @@ import {
   touchTodo,
   TODO_CONTENT_CHECKBOX_CHECKED,
   TODO_CONTENT_CHECKBOX_UNCHECKED,
-  truncateTodoText,
   type DeletedTodo,
   type Todo,
   type TodoFilters,
@@ -175,6 +184,7 @@ import {
   linkStoredGoogleAuthToFirebase,
 } from './src/firebase/localTodoFirebase';
 import {
+  flushPendingFirebaseWrites,
   loadFirebaseSettingsFromBackend,
   queueFirebaseNotificationLogSave,
   queueFirebaseSettingsSave,
@@ -183,6 +193,7 @@ import {
   syncFirebaseAppDataFromLocalSnapshot,
   type FirebaseAppDataSnapshot,
 } from './src/firebase/firebaseRemoteStore';
+import { FIREBASE_BACKGROUND_PAUSE_MS } from './src/firebase/firebaseCostHelpers';
 import { isDevAppVariant } from './src/appVariant';
 import {
   cleanDevTestListMenuTree,
@@ -1650,6 +1661,9 @@ const THEME_DANGER = '#D32F2F';
 const THEME_DANGER_SOFT = '#D9645A';
 const THEME_BORDER = '#E8EAED';
 const TODO_DETAIL_SELECTION_COLOR = '#C0C0C0';
+const TODO_DETAIL_TITLE_LINE_HEIGHT = 27;
+const CREATE_DRAWER_MIN_FIELD_HEIGHT = 44;
+const CREATE_DRAWER_CONTENT_PREVIEW_HEIGHT = 48;
 const TODO_DETAIL_CONTENT_VISIBLE_LINES = 6;
 const TODO_DETAIL_CONTENT_INPUT_MIN_HEIGHT = 165;
 const TODO_DETAIL_CONTENT_EXTRA_LINES = 5;
@@ -2608,6 +2622,7 @@ type CreateCommandAction =
   | { kind: 'clearDate' }
   | { kind: 'clearSearchFilters' }
   | { kind: 'clearSearchDateRange' }
+  | { kind: 'clearSearchCreatedRange' }
   | { kind: 'createList'; value: string }
   | { kind: 'createTag'; value: string }
   | { kind: 'date'; value: string }
@@ -2637,6 +2652,7 @@ type CreateCommandSelectionResult = boolean | {
 };
 
 type SearchQuickFilterState = {
+  createdRange: VoiceDateRange | null;
   date: string | null;
   dateRange: VoiceDateRange | null;
   groupMode: TodoGroupMode | null;
@@ -2655,6 +2671,7 @@ type SearchQuickFilterState = {
 };
 
 const createEmptySearchQuickFilters = (): SearchQuickFilterState => ({
+  createdRange: null,
   date: null,
   dateRange: null,
   groupMode: null,
@@ -2673,6 +2690,7 @@ const createEmptySearchQuickFilters = (): SearchQuickFilterState => ({
 });
 
 const countSearchQuickFilters = (filters: SearchQuickFilterState): number => (
+  Number(Boolean(filters.createdRange)) +
   Number(Boolean(filters.date || filters.dateRange) || filters.noDate) +
   Number(filters.groupMode !== null) +
   Number(filters.hasHabit) +
@@ -4582,8 +4600,15 @@ const todoMatchesSearchQuickFilters = (
   const effectiveDateLabels = filters.date || filters.dateRange || filters.noDate
     ? getEffectiveTodoDateLabels(todo, now)
     : [];
+  const createdDate = filters.createdRange
+    ? toISODateString(new Date(todo.createdAt))
+    : '';
 
   return (
+    (!filters.createdRange || (
+      createdDate >= filters.createdRange.start &&
+      createdDate <= filters.createdRange.end
+    )) &&
     (!filters.date || todoMatchesSelectedDateFilters(
       effectiveDateLabels,
       [filters.date],
@@ -5819,10 +5844,6 @@ function TodoApp() {
   const [notificationContentReady, setNotificationContentReady] = useState(false);
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
   const detailOneHandedSpace = Math.round(windowHeight * 0.42);
-  const todoTextMaxLength = useMemo(
-    () => getTodoTextMaxLength(windowWidth),
-    [windowWidth],
-  );
   const listMenuHeight = Math.round(windowHeight * LIST_MENU_HEIGHT_RATIO);
   const [keyboardOverlayInset, setKeyboardOverlayInset] = useState(0);
   const todoDetailCardMaxHeight = useMemo(() => {
@@ -5886,6 +5907,8 @@ function TodoApp() {
   const [collapsedNotificationSections, setCollapsedNotificationSections] =
     useState<Set<NotificationLogSectionKey>>(new Set());
   const [routineNotificationsCollapsed, setRoutineNotificationsCollapsed] = useState(false);
+  const [focusedRoutineId, setFocusedRoutineId] = useState<string | null>(null);
+  const pendingRoutineFocusRef = useRef<string | null>(null);
   const [notificationHistoryCollapsed, setNotificationHistoryCollapsed] = useState(false);
   const [notificationLogLoaded, setNotificationLogLoaded] = useState(false);
   const [firebaseInitialSyncReady, setFirebaseInitialSyncReady] = useState(
@@ -5908,6 +5931,8 @@ function TodoApp() {
   const createDrawerEditingTodoIdRef = useRef(createDrawerEditingTodoId);
   createDrawerEditingTodoIdRef.current = createDrawerEditingTodoId;
   const [createDrawerExpanded, setCreateDrawerExpanded] = useState(false);
+  const [createDrawerFieldsHeight, setCreateDrawerFieldsHeight] = useState(0);
+  const [createDrawerContentFocused, setCreateDrawerContentFocused] = useState(false);
   const [createDrawerFocusedField, setCreateDrawerFocusedField] =
     useState<CreateDrawerFocusedField>('title');
   const [createEditorInitialContentTapTarget, setCreateEditorInitialContentTapTarget] =
@@ -5923,16 +5948,22 @@ function TodoApp() {
   }, []);
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>('auto');
   const [voiceNote, setVoiceNote] = useState('');
+  const [voiceProcessingTranscript, setVoiceProcessingTranscript] = useState('');
   const [voiceWidgetPrompt, setVoiceWidgetPrompt] = useState(false);
   const [voiceConnection, setVoiceConnection] = useState<OpenAIVoiceConnection | null>(null);
+  const voiceConnectionRef = useRef<OpenAIVoiceConnection | null>(null);
+  voiceConnectionRef.current = voiceConnection;
   const [voiceConnectionReady, setVoiceConnectionReady] = useState(false);
+  const [voiceLiveTranscribeEnabled, setVoiceLiveTranscribeEnabled] = useState(true);
   const [voiceSettingsExpanded, setVoiceSettingsExpanded] = useState(false);
   const [voiceRelayUrl, setVoiceRelayUrl] = useState('');
   const [voiceRelayToken, setVoiceRelayToken] = useState('');
   const [voiceSettingsSaving, setVoiceSettingsSaving] = useState(false);
   const voiceSessionRef = useRef(0);
-  const voiceHoldRef = useRef<VoiceSource | null>(null);
-  const voiceHoldTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveVoiceRef = useRef<ReturnType<typeof startLiveVoiceTranscription> | null>(null);
+  const lastVoiceTranscriptRef = useRef('');
+  const voiceTargetRef = useRef<'title' | 'content'>('title');
+  const voiceEditTodoIdRef = useRef<string | null>(null);
   const voiceSourceRef = useRef<VoiceSource | null>(null);
   const voiceActionRef = useRef(false);
   const voiceWhisperWarmRef = useRef<Promise<import('whisper.rn').WhisperContext> | null>(null);
@@ -5993,6 +6024,23 @@ function TodoApp() {
     useState<Set<string>>(() => new Set());
   const [activeTodoDetailId, setActiveTodoDetailId] = useState<string | null>(null);
   const [activeTodoDetailExpanded, setActiveTodoDetailExpanded] = useState(false);
+  const [activeTodoDetailEditingTitle, setActiveTodoDetailEditingTitle] = useState(false);
+  const [activeTodoDetailContentActive, setActiveTodoDetailContentActive] = useState(false);
+  const todoDetailTitleAvailableHeight = activeTodoDetailExpanded
+    ? windowHeight - keyboardOverlayInset
+    : todoDetailCardMaxHeight;
+  const todoDetailBodyAvailableHeight = Math.max(
+    120,
+    todoDetailTitleAvailableHeight - (activeTodoDetailExpanded ? 168 : 148),
+  );
+  const todoDetailTitlePreviewLines = activeTodoDetailContentActive
+    ? Math.max(2, Math.floor((todoDetailBodyAvailableHeight * 0.35) / TODO_DETAIL_TITLE_LINE_HEIGHT))
+    : Math.max(
+      2,
+      Math.floor((todoDetailBodyAvailableHeight * 0.8) / TODO_DETAIL_TITLE_LINE_HEIGHT),
+    );
+  const todoDetailTitleInputMaxHeight =
+    todoDetailTitlePreviewLines * TODO_DETAIL_TITLE_LINE_HEIGHT + 8;
   const [activeTodoDetailDraftContent, setActiveTodoDetailDraftContent] = useState('');
   const [activeTodoDetailDraftText, setActiveTodoDetailDraftText] = useState('');
   const [activeTodoDetailDraftTags, setActiveTodoDetailDraftTags] = useState<string[]>([]);
@@ -6036,6 +6084,8 @@ function TodoApp() {
   const [settingsHabitsExpanded, setSettingsHabitsExpanded] = useState(false);
   const [settingsHistoryExpanded, setSettingsHistoryExpanded] = useState(false);
   const [settingsFirebaseBackupExpanded, setSettingsFirebaseBackupExpanded] = useState(false);
+  const [settingsNotificationsExpanded, setSettingsNotificationsExpanded] = useState(false);
+  const [voiceRelayFormExpanded, setVoiceRelayFormExpanded] = useState(false);
   const [settingsPresetPropertiesExpanded, setSettingsPresetPropertiesExpanded] = useState(false);
   const [settingsHistoryPreviewTarget, setSettingsHistoryPreviewTarget] =
     useState<UndoHistoryPreviewTarget | null>(null);
@@ -6240,6 +6290,7 @@ function TodoApp() {
   const listSearchKeywordTitleInputRef = useRef<TextInput>(null);
   const todoDetailContentInputRef = useRef<TextInput>(null);
   const todoDetailDraftTodoIdRef = useRef<string | null>(null);
+  const todoDetailTitlePreviewHeightRef = useRef(34);
   const listMenuRef = useRef<GestureFlatList<BottomMenuItem> | null>(null);
   const todoListRef = useRef<FlashListRef<AppTodoListRow> | null>(null);
   const searchRequestIdRef = useRef(0);
@@ -7263,32 +7314,92 @@ function TodoApp() {
     }
 
     let alive = true;
+    let sessionToken = 0;
+    let subscribing = false;
     let unsubscribe: (() => void) | null = null;
+    let backgroundPauseTimer: ReturnType<typeof setTimeout> | null = null;
 
-    subscribeFirebaseTodoChanges(
-      (result) => {
-        if (!alive) {
-          return;
-        }
+    const stopSubscription = () => {
+      sessionToken += 1;
+      subscribing = false;
+      if (unsubscribe) {
+        const teardown = unsubscribe;
+        unsubscribe = null;
+        teardown();
+      }
+    };
 
-        applyFirebaseTodosSnapshot(result.todos, result.remoteUpdatedAt);
-      },
-      () => undefined,
-      firebaseLastAppliedRemoteAtRef.current,
-    )
-      .then((nextUnsubscribe) => {
-        if (!alive) {
-          nextUnsubscribe();
-          return;
-        }
+    const startSubscription = () => {
+      if (!alive || unsubscribe || subscribing) {
+        return;
+      }
 
-        unsubscribe = nextUnsubscribe;
-      })
-      .catch(() => undefined);
+      subscribing = true;
+      const currentToken = ++sessionToken;
+      subscribeFirebaseTodoChanges(
+        (result) => {
+          if (!alive || currentToken !== sessionToken) {
+            return;
+          }
+
+          applyFirebaseTodosSnapshot(result.todos, result.remoteUpdatedAt);
+        },
+        () => undefined,
+        firebaseLastAppliedRemoteAtRef.current,
+      )
+        .then((nextUnsubscribe) => {
+          if (!alive || currentToken !== sessionToken) {
+            nextUnsubscribe();
+            return;
+          }
+
+          subscribing = false;
+          unsubscribe = nextUnsubscribe;
+        })
+        .catch(() => {
+          if (currentToken === sessionToken) {
+            subscribing = false;
+          }
+        });
+    };
+
+    const clearBackgroundPauseTimer = () => {
+      if (backgroundPauseTimer) {
+        clearTimeout(backgroundPauseTimer);
+        backgroundPauseTimer = null;
+      }
+    };
+
+    startSubscription();
+
+    const appStateSubscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        clearBackgroundPauseTimer();
+        startSubscription();
+        return;
+      }
+
+      // Immediately flush coalesced writes before the OS suspends the app.
+      void flushPendingFirebaseWrites();
+
+      if (Platform.OS !== 'web' && nextState === 'background' && !backgroundPauseTimer) {
+        // Pause long-polling after a 60s grace period in background so brief app
+        // switches incur 0 extra reads while idle background hours stop polling.
+        backgroundPauseTimer = setTimeout(() => {
+          backgroundPauseTimer = null;
+          if (AppState.currentState !== 'active') {
+            stopSubscription();
+          }
+        }, FIREBASE_BACKGROUND_PAUSE_MS);
+      }
+    });
 
     return () => {
       alive = false;
-      unsubscribe?.();
+      clearBackgroundPauseTimer();
+      appStateSubscription.remove();
+      stopSubscription();
+      void flushPendingFirebaseWrites();
     };
   }, [applyFirebaseTodosSnapshot, firebaseLiveSyncReady]);
 
@@ -9646,7 +9757,8 @@ function TodoApp() {
   const itemSearchViewIsActive = navTab === 'search' && searchMode === 'item';
   const searchQuickViewIsActive = itemSearchViewIsActive && hasSearchQuickFilters;
   const todoListSortMode = searchQuickViewIsActive
-    ? searchQuickFilters.sortMode ?? (searchQuickFilters.dateRange ? 'date' : todoListDisplay.sortMode)
+    ? searchQuickFilters.sortMode
+      ?? (searchQuickFilters.createdRange ? 'newest' : searchQuickFilters.dateRange ? 'date' : todoListDisplay.sortMode)
     : todoListDisplay.sortMode;
   const todoListGroupMode = searchQuickViewIsActive && searchQuickFilters.groupMode
     ? searchQuickFilters.groupMode
@@ -9898,10 +10010,7 @@ function TodoApp() {
     setCreateDrawerPicker(null);
     resetCreateDrawerState(EMPTY_SELECTED_FILTERS, true);
     setCreateDraftText(
-      truncateTodoText(
-        initialText.trim().replace(/\s+/g, ' '),
-        todoTextMaxLength,
-      ),
+      initialText.trim().replace(/\s+/g, ' '),
     );
 
     restoreNewItemDraft();
@@ -9914,7 +10023,6 @@ function TodoApp() {
     listMenuOpen,
     resetCreateDrawerState,
     restoreNewItemDraft,
-    todoTextMaxLength,
   ]);
 
   const showCreateFromSettingsCue = useCallback(() => {
@@ -9957,10 +10065,7 @@ function TodoApp() {
     setCreateDraftPriorityFromPicker(shouldHighlightCreatePriorityPicker(nextFilters));
     setCreateDraftContent('');
     setCreateDraftText(
-      truncateTodoText(
-        initialText.trim().replace(/\s+/g, ' '),
-        todoTextMaxLength,
-      ),
+      initialText.trim().replace(/\s+/g, ' '),
     );
     setCreateDraftPinned(false);
     setCreateDraftTags(normalizeTodoFilters(sectionFilters).tag);
@@ -9984,7 +10089,6 @@ function TodoApp() {
     restoreNewItemDraft,
     listMenuOpen,
     listMenuTree,
-    todoTextMaxLength,
   ]);
 
   const openCreateDrawerFromWidget = useCallback(() => {
@@ -10161,6 +10265,20 @@ function TodoApp() {
       return;
     }
     if (route.kind === 'voice') {
+      Keyboard.dismiss();
+      searchInputRef.current?.blur();
+      closeListMenuState();
+      createDrawerVisibleRef.current = false;
+      setCreateDrawerVisible(false);
+      setCreateDrawerPicker(null);
+      setActiveTodoDetailId(null);
+      setActiveDeletedTodoDetailId(null);
+      setLatestWidgetModalTodoId(null);
+      setSettingsModalVisible(false);
+      setFilterConfigModalVisible(false);
+      setPresetSaveModalVisible(false);
+      setBacklogVisible(false);
+      setRoutineLogsTodoId(null);
       setVoiceWidgetPrompt(true);
       return;
     }
@@ -10177,6 +10295,7 @@ function TodoApp() {
 
     openTodayFromWidget();
   }, [
+    closeListMenuState,
     openCreateDrawerFromWidget,
     openLatestItemsFromWidget,
     openTodayFromWidget,
@@ -10232,8 +10351,8 @@ function TodoApp() {
     settingsLoaded,
   ]);
 
-  const openCreateDrawerFromTodoSettings = useCallback(async (sourceTodo: Todo) => {
-    await uiMemoryStore.ready();
+  const openCreateDrawerFromTodoSettings = useCallback(async (sourceTodo: Todo, copyTask = false) => {
+    if (!copyTask) await uiMemoryStore.ready();
     if (listMenuOpen) {
       closeListMenu();
     }
@@ -10251,8 +10370,11 @@ function TodoApp() {
     setCreateDrawerPicker(null);
     setCreateDrawerFocusedField('title');
     setCreateDraftPriorityFromPicker(shouldHighlightCreatePriorityPicker(nextFilters));
-    setCreateDraftContent('');
-    setCreateDraftText('');
+    const text = copyTask ? sourceTodo.text : '';
+    if (copyTask) createDraftTextValueRef.current = text;
+    setCreateDraftContent(copyTask ? formatTodoDetailDraftContentForEditing(sourceTodo.content) : '');
+    setCreateDraftText(text);
+    if (copyTask) setCreateEditorInitialContentTapTarget(null);
     setCreateDraftPinned(sourceTodo.pinned);
     setCreateDraftTags(normalizeTodoTags(sourceTodo.tags));
     setCreateDraftFilters(nextFilters);
@@ -10262,11 +10384,11 @@ function TodoApp() {
     setRepeatReminderModalVisible(false);
     setHabitDraft(decodeTodoReminder(nextFilters.reminder).habitHours ?? null);
     setRepeatDraft(decodeTodoReminder(nextFilters.reminder).repeat);
-    restoreNewItemDraft();
+    if (!copyTask) restoreNewItemDraft();
     hideCreateFromSettingsCue();
     createDrawerPickerRef.current = null;
     createDrawerVisibleRef.current = true;
-    createDrawerFocusPendingRef.current = true;
+    createDrawerFocusPendingRef.current = !copyTask;
     setCreateDrawerVisible(true);
   }, [
     closeListMenu,
@@ -10313,6 +10435,7 @@ function TodoApp() {
   useEffect(() => {
     if (!createDrawerVisible) {
       setCreateDrawerExpanded(false);
+      setCreateDrawerContentFocused(false);
     }
   }, [createDrawerVisible]);
 
@@ -10396,10 +10519,7 @@ function TodoApp() {
   }, [keyboardOverlayInset, createDrawerPicker, windowHeight]);
 
   const submitCreateTodo = useCallback(() => {
-    const text = truncateTodoText(
-      createDraftText.trim().replace(/\s+/g, ' '),
-      todoTextMaxLength,
-    );
+    const text = createDraftText.trim().replace(/\s+/g, ' ');
     const content = normalizeTodoContent(createDraftContent);
 
     if (!text) {
@@ -10531,7 +10651,6 @@ function TodoApp() {
     resetCreateDrawerState,
     returnToLatestWidgetModalAfterEditor,
     selectedFilters,
-    todoTextMaxLength,
   ]);
 
   const handleCreateDraftContentChange = useCallback((nextValue: string) => {
@@ -10547,6 +10666,7 @@ function TodoApp() {
   }, [createDraftContent]);
 
   const handleCreateDraftContentFocus = useCallback(() => {
+    setCreateDrawerContentFocused(true);
     setCreateDrawerFocusedField('content');
   }, []);
 
@@ -10622,7 +10742,7 @@ function TodoApp() {
     createInputRef.current?.blur();
     createDrawerFocusPendingRef.current = true;
     setCreateEditorInitialContentTapTarget(null);
-    setCreateDrawerFocusedField(createEditorInitialContentTapTarget);
+    setCreateDrawerFocusedField('content');
     setCreateEditorSoftInputEnabled(true);
   }, [
     createDrawerEditingTodoId,
@@ -10679,17 +10799,44 @@ function TodoApp() {
     submitCreateTodo();
   }, [backToCreateDrawerInput, createDrawerPicker, submitCreateTodo]);
 
+  const loadStoredVoiceConnection = useCallback(async (retries = 2): Promise<OpenAIVoiceConnection | null> => {
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      try {
+        const raw = await SecureStore.getItemAsync(OPENAI_VOICE_CONNECTION_KEY);
+        if (!raw) return null;
+        const { url, token } = JSON.parse(raw);
+        return validateVoiceConnection(url, token);
+      } catch {
+        if (attempt < retries) {
+          await new Promise((resolve) => setTimeout(resolve, attempt === 0 ? 200 : 500));
+        }
+      }
+    }
+    return null;
+  }, []);
+
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     let active = true;
-    void SecureStore.getItemAsync(OPENAI_VOICE_CONNECTION_KEY).then((raw) => {
-      if (!active || !raw) return;
-      const { url, token } = JSON.parse(raw);
-      setVoiceConnection(validateVoiceConnection(url, token));
-    }).catch(() => undefined).finally(() => {
-      if (active) setVoiceConnectionReady(true);
-    });
+    void (async () => {
+      const connection = await loadStoredVoiceConnection(2);
+      if (!active) return;
+      voiceConnectionRef.current = connection;
+      setVoiceConnection(connection);
+      setVoiceConnectionReady(true);
+    })();
+    void AsyncStorage.getItem('local-todo.voice-live-transcribe.v1').then((raw) => {
+      if (active && raw === '0') setVoiceLiveTranscribeEnabled(false);
+    }).catch(() => undefined);
     return () => { active = false; };
+  }, [loadStoredVoiceConnection]);
+
+  const toggleVoiceLiveTranscribe = useCallback(() => {
+    setVoiceLiveTranscribeEnabled((current) => {
+      const next = !current;
+      void AsyncStorage.setItem('local-todo.voice-live-transcribe.v1', next ? '1' : '0').catch(() => undefined);
+      return next;
+    });
   }, []);
 
   const saveVoiceConnection = useCallback(async (useOpenAI: boolean) => {
@@ -10698,9 +10845,11 @@ function TodoApp() {
       if (useOpenAI) {
         const connection = validateVoiceConnection(voiceRelayUrl, voiceRelayToken);
         await SecureStore.setItemAsync(OPENAI_VOICE_CONNECTION_KEY, JSON.stringify(connection));
+        voiceConnectionRef.current = connection;
         setVoiceConnection(connection);
       } else {
         await SecureStore.deleteItemAsync(OPENAI_VOICE_CONNECTION_KEY);
+        voiceConnectionRef.current = null;
         setVoiceConnection(null);
       }
       setVoiceRelayToken('');
@@ -10717,14 +10866,14 @@ function TodoApp() {
     if (!settingsModalVisible) {
       setVoiceRelayToken('');
       setVoiceSettingsExpanded(false);
+      setVoiceRelayFormExpanded(false);
     }
   }, [settingsModalVisible]);
 
   const cancelVoiceInput = useCallback(() => {
     voiceSessionRef.current += 1;
-    voiceHoldRef.current = null;
-    if (voiceHoldTimeoutRef.current) clearTimeout(voiceHoldTimeoutRef.current);
-    voiceHoldTimeoutRef.current = null;
+    liveVoiceRef.current?.close();
+    liveVoiceRef.current = null;
     voiceActionRef.current = false;
     voiceRequestRef.current?.abort();
     voiceRequestRef.current = null;
@@ -10733,14 +10882,20 @@ function TodoApp() {
     voiceWhisperWarmRef.current = null;
     void pendingWhisper?.then((context) => context.release()).catch(() => undefined);
     NativeModules.VoiceInput?.cancel();
+    setVoiceProcessingTranscript('');
     setVoiceStatus('idle');
   }, [setVoiceStatus]);
 
   useEffect(() => {
     if (createDrawerVisible || Platform.OS !== 'android') return;
     setVoiceNote('');
+    lastVoiceTranscriptRef.current = '';
     if (voiceSourceRef.current === 'drawer') cancelVoiceInput();
   }, [cancelVoiceInput, createDrawerVisible]);
+
+  useEffect(() => {
+    lastVoiceTranscriptRef.current = '';
+  }, [createDrawerEditingTodoId]);
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -10846,24 +11001,14 @@ function TodoApp() {
     : 'List: No list';
   const createDrawerListPickerOpen = createDrawerPicker === 'list';
   const createDrawerUsesFullScreen = createDrawerExpanded || createCommandPaletteVisible;
-  const createDrawerTitleTextStyle = createDrawerExpanded
-    ? {
-        fontSize: editorTitleFontSize + 6,
-        lineHeight: editorTitleFontSize + 15,
-      }
-    : {
-        fontSize: editorTitleFontSize,
-        lineHeight: editorTitleFontSize + 7,
-      };
-  const createDrawerContentTextStyle = createDrawerExpanded
-    ? {
-        fontSize: editorContentFontSize + 3,
-        lineHeight: editorContentFontSize + 14,
-      }
-    : {
-        fontSize: editorContentFontSize,
-        lineHeight: editorContentFontSize + 7,
-      };
+  const createDrawerTitleTextStyle = {
+    fontSize: editorTitleFontSize,
+    lineHeight: Math.max(editorTitleFontSize + 6, Math.round(editorTitleFontSize * 1.32)),
+  };
+  const createDrawerContentTextStyle = {
+    fontSize: editorContentFontSize,
+    lineHeight: Math.max(editorContentFontSize + 5, Math.round(editorContentFontSize * 1.3)),
+  };
   const createDrawerListPickerHalfSheet =
     createDrawerListPickerOpen && !createDrawerExpanded && keyboardOverlayInset === 0;
   const createDrawerListPickerSheetHeight = Math.round(windowHeight * LIST_MENU_HEIGHT_RATIO);
@@ -10877,6 +11022,33 @@ function TodoApp() {
     !createDrawerUsesFullScreen &&
     !createDrawerPicker;
   const createDrawerTallEditHeight = Math.round(windowHeight * 0.7);
+  const createDrawerHasBoundedFields = createDrawerUsesFullScreen || createDrawerUsesTallEditLayout;
+  const createDrawerPromptChromeReserve =
+    ANDROID_STATUS_BAR_INSET + 156 + (voiceStatus !== 'idle' || voiceNote ? 32 : 0);
+  const createDrawerPromptMaxFieldsHeight = Math.max(
+    CREATE_DRAWER_MIN_FIELD_HEIGHT + CREATE_DRAWER_CONTENT_PREVIEW_HEIGHT,
+    Math.floor(windowHeight - keyboardOverlayInset - createDrawerPromptChromeReserve),
+  );
+  const createDrawerAvailableFieldsHeight = Math.max(
+    CREATE_DRAWER_MIN_FIELD_HEIGHT + CREATE_DRAWER_CONTENT_PREVIEW_HEIGHT,
+    createDrawerHasBoundedFields && createDrawerFieldsHeight > 0
+      ? createDrawerFieldsHeight
+      : Math.min(
+        Math.round((windowHeight - keyboardOverlayInset) * 0.8) - 64,
+        createDrawerPromptMaxFieldsHeight,
+      ),
+  );
+  const createDrawerTitleMaxHeight = Math.max(
+    CREATE_DRAWER_MIN_FIELD_HEIGHT,
+    Math.floor(Math.min(
+      createDrawerAvailableFieldsHeight * (createDrawerContentFocused ? 0.35 : 0.8),
+      createDrawerAvailableFieldsHeight - CREATE_DRAWER_CONTENT_PREVIEW_HEIGHT - 12,
+    )),
+  );
+  const createDrawerContentMaxHeight = Math.max(
+    CREATE_DRAWER_CONTENT_PREVIEW_HEIGHT,
+    createDrawerAvailableFieldsHeight - createDrawerTitleMaxHeight - 12,
+  );
   const createDrawerDateActive = createDraftFilters.date.length > 0
     || createDrawerReminder.time !== null
     || createDrawerReminder.repeat !== 'none';
@@ -13003,6 +13175,8 @@ function TodoApp() {
   );
   useEffect(() => {
     setActiveTodoDetailExpanded(false);
+    setActiveTodoDetailEditingTitle(false);
+    setActiveTodoDetailContentActive(false);
   }, [activeTodoDetailId]);
   useEffect(() => {
     if (!activeDeletedTodoDetail && activeDeletedTodoDetailId !== null) {
@@ -13057,6 +13231,7 @@ function TodoApp() {
 
     setActiveTodoDetailDraftContent(next.value);
     setActiveTodoDetailContentSelection(next.selection);
+    setActiveTodoDetailContentActive(true);
     requestAnimationFrame(() => todoDetailContentInputRef.current?.focus());
     triggerSubtleHaptic();
   }, [
@@ -13065,11 +13240,8 @@ function TodoApp() {
     activeTodoDetailDraftContent,
   ]);
   const activeTodoDetailDraftTextForSave = useMemo(
-    () => truncateTodoText(
-      activeTodoDetailDraftText.trim().replace(/\s+/g, ' '),
-      todoTextMaxLength,
-    ),
-    [activeTodoDetailDraftText, todoTextMaxLength],
+    () => activeTodoDetailDraftText.trim().replace(/\s+/g, ' '),
+    [activeTodoDetailDraftText],
   );
   const activeTodoDetailDraftContentForSave = useMemo(
     () => normalizeTodoContent(activeTodoDetailDraftContent),
@@ -15328,14 +15500,43 @@ function TodoApp() {
       ? [searchQuickFilters.date]
       : [];
     const range = searchQuickFilters.dateRange;
+    const createdRange = searchQuickFilters.createdRange;
+    const formatRangeChipLabel = (targetRange: VoiceDateRange, prefix = '') => {
+      const todayIso = toISODateString(dateStatusNow);
+      const tomorrowDate = new Date(dateStatusNow);
+      tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+      const tomorrowIso = toISODateString(tomorrowDate);
+      const yesterdayDate = new Date(dateStatusNow);
+      yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+      const yesterdayIso = toISODateString(yesterdayDate);
+      const labelDay = (iso: string) => (
+        iso === todayIso ? 'Today'
+          : iso === tomorrowIso ? 'Tomorrow'
+            : iso === yesterdayIso ? 'Yesterday'
+              : iso
+      );
+      const body = targetRange.start === targetRange.end
+        ? labelDay(targetRange.start)
+        : `${labelDay(targetRange.start)} – ${labelDay(targetRange.end)}`;
+      return prefix ? `${prefix}: ${body}` : body;
+    };
     const dateCommands: CreateCommandItem[] = [
       ...(range ? [{
         action: { kind: 'clearSearchDateRange' as const },
         group: 'Date' as const,
         icon: 'calendar-outline' as const,
         id: 'search-command-date-range',
-        label: range.start === range.end ? range.start : `${range.start} – ${range.end}`,
+        label: formatRangeChipLabel(range),
         searchText: 'date range scheduled dates',
+        selected: true,
+      }] : []),
+      ...(createdRange ? [{
+        action: { kind: 'clearSearchCreatedRange' as const },
+        group: 'Date' as const,
+        icon: 'time-outline' as const,
+        id: 'search-command-created-range',
+        label: formatRangeChipLabel(createdRange, 'Added'),
+        searchText: 'created added date range recent',
         selected: true,
       }] : []),
       {
@@ -15504,6 +15705,7 @@ function TodoApp() {
     ));
   }, [
     availableTodoTags,
+    dateStatusNow,
     getDateMenuDisplayLabel,
     listMenuTree,
     listOrderMode,
@@ -15520,6 +15722,8 @@ function TodoApp() {
       switch (command.action.kind) {
         case 'clearSearchDateRange':
           return { ...current, dateRange: null };
+        case 'clearSearchCreatedRange':
+          return { ...current, createdRange: null };
         case 'clearDate':
           return {
             ...current,
@@ -18380,6 +18584,26 @@ function TodoApp() {
     todoSelectMode,
   ]);
 
+  const openPresetTodoDetail = useCallback((id: string, initialField: CreateDrawerFocusedField = 'title') => {
+    const todo = todos.find((item) => item.id === id);
+    if (!todo || todo.done || pendingDeleteIds.has(id) || !hasTodoHabitInterval(todo.filters.reminder)) {
+      openTodoDetailModal(id, initialField);
+      return;
+    }
+    routineLogTapGateRef.current.reset();
+    pendingRoutineFocusRef.current = id;
+    setFocusedRoutineId(id);
+    setRoutineNotificationsCollapsed(false);
+    handleNavTabPress('notifications');
+  }, [handleNavTabPress, openTodoDetailModal, pendingDeleteIds, todos]);
+
+  useEffect(() => {
+    if (navTab !== 'notifications') {
+      pendingRoutineFocusRef.current = null;
+      setFocusedRoutineId(null);
+    }
+  }, [navTab]);
+
   const showVoiceSearch = useCallback((
     query: string,
     filters: Partial<SearchQuickFilterState> = {},
@@ -18416,7 +18640,7 @@ function TodoApp() {
           return;
         case 'rename_draft':
           if (!query) throw new Error('Say the new title.');
-          createDraftTextValueRef.current = truncateTodoText(query, todoTextMaxLength);
+          createDraftTextValueRef.current = query;
           setCreateDraftText(createDraftTextValueRef.current);
           return;
         case 'set_notes':
@@ -18485,74 +18709,56 @@ function TodoApp() {
   }, [
     closeCreateDrawer, deleteTodo, goBackInMenu, handleAddTodoPress, handleNavTabPress, listMenuOpen, navTab,
     openTodoDetailModal, openTodoEditor, setTodoDone, showTodoItems, showVoiceSearch, submitCreateTodo,
-    todoTextMaxLength, undoLastChange, updateTodoPinnedForIds, windowHeight,
+    undoLastChange, updateTodoPinnedForIds, windowHeight,
   ]);
 
   const resolveVoiceTags = useCallback((tags: string[], tagMode: VoiceDraftFields['tagMode']) => {
     const known = normalizeCustomTags([...customTagsRef.current, ...todosRef.current.flatMap((todo) => todo.tags)]);
-    const selected = tags.filter((tag) => known.some((item) => item.toLocaleLowerCase() === tag.toLocaleLowerCase()));
-    const missing = tags.filter((tag) => !selected.includes(tag));
-    const update = (chosen: string[]) => {
-      if (!chosen.length) return;
-      setCreateDraftTags((current) => {
-        if (tagMode === 'replace') return normalizeTodoTags(chosen);
-        if (tagMode === 'remove') {
-          const remove = new Set(chosen.map((tag) => tag.toLocaleLowerCase()));
-          return current.filter((tag) => !remove.has(tag.toLocaleLowerCase()));
-        }
-        return normalizeTodoTags([...current, ...chosen]);
-      });
-    };
-    if (!missing.length) { update(selected); return; }
-    if (tagMode !== 'replace') update(selected);
-    const ask = (index: number, chosen: string[]) => {
-      if (index >= missing.length) {
-        if (tagMode === 'replace') update([...selected, ...chosen]);
-        return;
-      }
-      const tag = missing[index];
-      const key = normalizeTodoText(tag);
-      const similar = known.find((item) => {
-        const candidate = normalizeTodoText(item);
-        return key.length >= 3 && (candidate.includes(key) || key.includes(candidate));
-      });
-      const buttons: Array<{ text: string; style?: 'cancel'; onPress?: () => void }> = [
-        { text: 'Skip', style: 'cancel', onPress: () => ask(index + 1, chosen) },
-      ];
-      if (similar) buttons.push({ text: `Use ${similar}`, onPress: () => {
-        if (tagMode !== 'replace') update([similar]);
-        ask(index + 1, [...chosen, similar]);
-      } });
-      if (tagMode !== 'remove') buttons.push({ text: `Create ${tag}`, onPress: () => {
-        const next = normalizeCustomTags([...customTagsRef.current, tag]);
-        customTagsRef.current = next;
-        setCustomTags(next);
-        persistCustomTags(next);
-        if (tagMode !== 'replace') update([tag]);
-        ask(index + 1, [...chosen, tag]);
-      } });
-      Alert.alert('Tag not found', `“${tag}” is not in your tags.`, buttons, { cancelable: false });
-    };
-    ask(0, []);
+    const knownByKey = new Map(known.map((tag) => [tag.toLocaleLowerCase(), tag]));
+    const chosen = tags.map((tag) => knownByKey.get(tag.toLocaleLowerCase()) ?? tag);
+    if (tagMode === 'remove') {
+      const remove = new Set(chosen.map((tag) => tag.toLocaleLowerCase()));
+      setCreateDraftTags((current) => current.filter((tag) => !remove.has(tag.toLocaleLowerCase())));
+      return;
+    }
+    const missing = chosen.filter((tag) => !knownByKey.has(tag.toLocaleLowerCase()));
+    if (missing.length) {
+      const next = normalizeCustomTags([...customTagsRef.current, ...missing]);
+      customTagsRef.current = next;
+      setCustomTags(next);
+      persistCustomTags(next);
+    }
+    setCreateDraftTags((current) => normalizeTodoTags(tagMode === 'replace' ? chosen : [...current, ...chosen]));
   }, [persistCustomTags]);
 
-  const applyVoiceFields = useCallback((fields: VoiceDraftFields, useDeviceClock: boolean) => {
+  const applyVoiceFields = useCallback((fields: VoiceDraftFields, useDeviceClock: boolean, freshTask = false) => {
     const clear = new Set(fields.clear);
     if (fields.priority) setCreateDraftPriorityFromPicker(fields.priority !== 'None');
     if (fields.pinned !== undefined) setCreateDraftPinned(fields.pinned);
-    if (fields.notes !== undefined || clear.has('notes')) setCreateDraftContent(fields.notes ?? '');
-    if (clear.has('tags')) setCreateDraftTags([]);
-    if (fields.tags?.length) resolveVoiceTags(fields.tags, fields.tagMode);
+    if (freshTask || clear.has('notes')) {
+      setCreateDraftContent(fields.notes ?? '');
+    } else if (fields.notes !== undefined) {
+      const notes = fields.notes;
+      setCreateDraftContent((current) => fields.notesMode === 'append'
+        ? [current.trim(), notes].filter(Boolean).join('\n\n')
+        : notes);
+    }
+    if (fields.tags?.length) {
+      if (clear.has('tags')) setCreateDraftTags([]);
+      resolveVoiceTags(fields.tags, freshTask ? 'replace' : fields.tagMode);
+    } else if (freshTask || clear.has('tags')) {
+      setCreateDraftTags([]);
+    }
     const knownLists = new Set(collectListNodeLabels(listMenuTreeRef.current));
     const lists = fields.lists?.filter((label) => knownLists.has(label)) ?? [];
     const now = new Date();
     setCreateDraftFilters((current) => {
-      const existing = decodeTodoReminder(current.reminder);
+      const existing = decodeTodoReminder(freshTask ? [] : current.reminder);
       const repeat = fields.repeat ?? (clear.has('repeat') ? 'none' : existing.repeat);
       const date = useDeviceClock && !clear.has('date')
         ? resolveSpokenReminderDate(fields.date, fields.time, repeat, now)
         : fields.date;
-      const hasReminderEdit = fields.habit || fields.time || fields.repeat || clear.has('reminder')
+      const hasReminderEdit = freshTask || fields.habit || fields.time || fields.repeat || clear.has('reminder')
         || clear.has('routine') || clear.has('repeat');
       const habitHours = fields.habit
         ?? (fields.time || fields.repeat || clear.has('routine') ? null : existing.habitHours);
@@ -18571,25 +18777,39 @@ function TodoApp() {
     });
   }, [resolveVoiceTags]);
 
-  const handleVoiceHold = useCallback(async (source: VoiceSource, held: boolean) => {
-    if (held) {
+  const handleVoiceRecording = useCallback(async (source: VoiceSource, start: boolean, target: 'title' | 'content' = 'title') => {
+    let activeConnection = voiceConnectionRef.current ?? voiceConnection;
+    if (start) {
       if (voiceStatusRef.current !== 'idle' || !voiceConnectionReady) return;
-      voiceHoldRef.current = source;
-    } else {
-      if (voiceHoldRef.current !== source) return;
-      voiceHoldRef.current = null;
-      if (voiceHoldTimeoutRef.current) clearTimeout(voiceHoldTimeoutRef.current);
-      voiceHoldTimeoutRef.current = null;
-      if (voiceStatusRef.current !== 'recording') return;
+      if (!activeConnection) {
+        // Recover from transient Android Keystore cold-start failures on widget launch.
+        activeConnection = await loadStoredVoiceConnection(1);
+        if (activeConnection) {
+          voiceConnectionRef.current = activeConnection;
+          setVoiceConnection(activeConnection);
+        }
+      }
+      if (!activeConnection) {
+        Alert.alert('Voice input', 'Connect cloud voice in Settings → Voice input to use the microphone.');
+        return;
+      }
+      voiceTargetRef.current = target;
+      voiceEditTodoIdRef.current = source === 'drawer' ? createDrawerEditingTodoIdRef.current : null;
+    } else if (voiceStatusRef.current !== 'recording' || voiceSourceRef.current !== source) {
+      return;
     }
     if (voiceActionRef.current) return;
     const session = voiceSessionRef.current;
-    const isCurrent = () => session === voiceSessionRef.current
-      && (source === 'navigation' || createDrawerVisibleRef.current);
-    if (!held) {
-      if (voiceSourceRef.current !== source) return;
+    const editingTodoId = voiceEditTodoIdRef.current;
+    const isCurrent = () => session === voiceSessionRef.current && (source === 'navigation'
+      || (createDrawerVisibleRef.current && editingTodoId === createDrawerEditingTodoIdRef.current));
+    if (!start) {
       voiceActionRef.current = true;
+      triggerSubtleHaptic();
+      const liveVoice = liveVoiceRef.current;
+      setVoiceProcessingTranscript(liveVoice?.getPartial().trim() ?? '');
       setVoiceStatus('processing');
+      const voiceTarget = voiceTargetRef.current;
       const pendingWhisper = voiceWhisperWarmRef.current;
       voiceWhisperWarmRef.current = null;
       let audioPath = '';
@@ -18598,14 +18818,45 @@ function TodoApp() {
         audioPath = await NativeModules.VoiceInput.stop();
         if (!isCurrent()) return;
         const seconds: number = await NativeModules.VoiceInput.recordingDuration(audioPath);
-        if (!isCurrent() || !shouldProcessVoiceRecording(seconds)) return;
+        if (!isCurrent()) return;
+        if (!shouldProcessVoiceRecording(seconds)) {
+          Alert.alert('Voice input', 'The recording was too short. Tap the microphone to start a new recording.');
+          return;
+        }
         const knownLists = collectListNodeLabels(listMenuTreeRef.current);
         const selectedLists = selectedFiltersRef.current.list;
         const visibleList = (navTab === 'search' && searchMode === 'item' ? searchQuickFilters.list : null)
           ?? (selectedLists.length === 1 ? selectedLists[0] : null);
         const currentList = visibleList && knownLists.includes(visibleList) ? visibleList : null;
+        let draftContext: VoiceDraftContext | undefined;
+        if (source === 'drawer') {
+          const decodedReminder = decodeTodoReminder(createDraftFilters.reminder);
+          const draftTitle = createDraftTextValueRef.current.trim();
+          const draftContent = normalizeTodoContent(createDraftContent);
+          const draftPriority = (['High', 'Medium', 'Low', 'None'] as const).find(
+            (level) => level === createDraftFilters.priority[0],
+          ) as VoicePriority | undefined;
+          const draftDate = createDraftFilters.date.find((value) => /^\d{4}-\d{2}-\d{2}$/.test(value));
+          const draftTime = decodedReminder.time
+            ? `${String(decodedReminder.time.hours).padStart(2, '0')}:${String(decodedReminder.time.minutes).padStart(2, '0')}`
+            : undefined;
+          draftContext = {
+            ...(draftTitle && { title: draftTitle }),
+            ...(draftContent && { content: draftContent }),
+            ...(createDraftFilters.list.length && { lists: createDraftFilters.list }),
+            ...(createDraftTags.length && { tags: createDraftTags }),
+            ...(draftDate && { date: draftDate }),
+            ...(draftTime && { time: draftTime }),
+            ...(decodedReminder.repeat !== 'none' && { repeat: decodedReminder.repeat }),
+            ...(decodedReminder.habitHours && { habit: decodedReminder.habitHours }),
+            ...(draftPriority && { priority: draftPriority }),
+            ...(createDraftPinned && { pinned: true }),
+            ...(lastVoiceTranscriptRef.current && { lastTranscript: lastVoiceTranscriptRef.current }),
+          };
+          if (Object.keys(draftContext).length === 0) draftContext = undefined;
+        }
         let parsed;
-        if (voiceConnection) {
+        if (activeConnection) {
           const controller = new AbortController();
           voiceRequestRef.current = controller;
           timeout = setTimeout(() => controller.abort(), 70_000);
@@ -18613,8 +18864,44 @@ function TodoApp() {
             ...customTagsRef.current,
             ...todosRef.current.flatMap((todo) => todo.tags),
           ]);
+          const formatLocalStamp = (ms: number) => {
+            const d = new Date(ms);
+            return `${toISODateString(d)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+          };
+          // Send compact recentTasks only for navigation queries to keep prompt tokens low.
+          const recentTasks: VoiceRecentTaskContext[] | undefined = source === 'navigation'
+            ? todosRef.current
+              .filter((todo) => !todo.done && !pendingDeleteIdsRef.current.has(todo.id) && todo.text.trim())
+              .sort((first, second) => Math.max(second.updatedAt, second.createdAt) - Math.max(first.updatedAt, first.createdAt))
+              .slice(0, 10)
+              .map((todo) => {
+                const reminder = decodeTodoReminder(todo.filters.reminder);
+                const firstDate = getEffectiveTodoDateLabels(todo, new Date())
+                  .find((label) => /^\d{4}-\d{2}-\d{2}$/.test(label));
+                const taskPriority = (['High', 'Medium', 'Low', 'None'] as const).find(
+                  (level) => level === todo.filters.priority[0],
+                ) as VoicePriority | undefined;
+                const createdAt = formatLocalStamp(todo.createdAt);
+                const updatedAt = formatLocalStamp(todo.updatedAt);
+                return {
+                  title: todo.text.trim().slice(0, 70),
+                  ...(todo.filters.list.length && { lists: todo.filters.list.slice(0, 3) }),
+                  ...(todo.tags.length && { tags: todo.tags.slice(0, 5) }),
+                  ...(firstDate && { date: firstDate }),
+                  ...(taskPriority && { priority: taskPriority }),
+                  ...(todo.pinned && { pinned: true }),
+                  ...(reminder.habitHours && { habit: reminder.habitHours }),
+                  createdAt,
+                  ...(updatedAt !== createdAt && { updatedAt }),
+                };
+              })
+            : undefined;
+          const transcript = await liveVoice?.finish();
+          if (!isCurrent()) return;
+          if (transcript) setVoiceProcessingTranscript(transcript);
           parsed = await fetchOpenAIVoiceTodo(
-            voiceConnection, audioPath, voiceLanguage, source, knownLists, currentList, knownTags, todoTextMaxLength, controller.signal,
+            activeConnection, transcript ? { transcript } : { audioPath }, voiceLanguage, source, knownLists, currentList, knownTags, controller.signal,
+            voiceTarget, Boolean(editingTodoId), draftContext, recentTasks,
           );
         } else {
           if (!pendingWhisper) throw new Error('The offline speech model was unavailable. Try again.');
@@ -18636,11 +18923,38 @@ function TodoApp() {
           }
         }
         if (!isCurrent()) return;
+        if (parsed.action === 'copy_draft') {
+          const original = todosRef.current.find((todo) => todo.id === editingTodoId);
+          if (source !== 'drawer' || !original || original.done || pendingDeleteIdsRef.current.has(original.id)) {
+            throw new Error('Open an active task to copy it.');
+          }
+          const text = createDraftTextValueRef.current.trim();
+          if (!text) throw new Error('Give the task a title before copying.');
+          Keyboard.dismiss();
+          await openCreateDrawerFromTodoSettings({
+            ...original, text, content: normalizeTodoContent(createDraftContent),
+            tags: createDraftTags, filters: createDraftFilters, pinned: createDraftPinned,
+          }, true);
+          if (session !== voiceSessionRef.current) return;
+          applyVoiceFields(parsed, Boolean(voiceConnection));
+          setVoiceNote(parsed.note);
+          return;
+        }
         if (parsed.action === 'update_draft') {
           if (source !== 'drawer') throw new Error('Open the task editor to change task settings.');
+          if (parsed.title) {
+            createDraftTextValueRef.current = parsed.title;
+            setCreateDraftText(parsed.title);
+            if (parsed.title.length > 80) {
+              setCreateDrawerExpanded(true);
+              Keyboard.dismiss();
+            }
+          }
           voiceDraftExplicitTagsRef.current = true;
           applyVoiceFields(parsed, Boolean(voiceConnection));
           setVoiceNote(parsed.note);
+          lastVoiceTranscriptRef.current = parsed.transcript;
+          triggerSubtleHaptic();
           return;
         }
         if (parsed.action !== 'create') {
@@ -18663,7 +18977,14 @@ function TodoApp() {
                 priority: priority && priority !== 'None' ? priority : null,
                 noPriority: priority === 'None',
                 tags: 'tags' in parsed ? parsed.tags ?? [] : [],
+                date: 'overdueOnly' in parsed && parsed.overdueOnly ? OVERDUE_DATE_LABEL : null,
+                noDate: 'noDate' in parsed ? Boolean(parsed.noDate) : false,
                 dateRange: 'dateRange' in parsed ? parsed.dateRange ?? null : null,
+                createdRange: 'createdRange' in parsed ? parsed.createdRange ?? null : null,
+                sortMode: 'sortBy' in parsed ? parsed.sortBy ?? null : null,
+                pinned: 'pinned' in parsed ? Boolean(parsed.pinned) : false,
+                hasHabit: 'routinesOnly' in parsed ? Boolean(parsed.routinesOnly) : false,
+                repeatOnly: 'repeatingOnly' in parsed ? Boolean(parsed.repeatingOnly) : false,
               });
             }
           }
@@ -18673,74 +18994,92 @@ function TodoApp() {
           Alert.alert('No title recognized', `Please try again. Heard: ${parsed.transcript}`);
           return;
         }
-        let previousTitle = source === 'drawer' ? createDraftTextValueRef.current.trim() : '';
         if (source === 'navigation') {
           await uiMemoryStore.ready();
           if (!isCurrent()) return;
-          const draft = uiMemoryStore.draft();
           if (createDrawerVisibleRef.current) {
             Alert.alert('Voice input', 'Close the open editor before creating another item.');
             return;
           }
-          previousTitle = draft?.text.trim() ?? '';
           closeSettingsModal();
           await openCreateDrawer();
           if (!isCurrent() || !createDrawerVisibleRef.current) return;
           createDrawerFocusPendingRef.current = false;
+          setCreateDrawerExpanded(true);
           Keyboard.dismiss();
         }
-        const { title, overflow } = fitVoiceTitle(previousTitle, parsed.title, todoTextMaxLength, Boolean(parsed.date));
+        const title = parsed.title;
+        if (source === 'drawer' && title.length > 80) {
+          setCreateDrawerExpanded(true);
+          Keyboard.dismiss();
+        }
         createDraftTextValueRef.current = title;
         setCreateDraftText(title);
         voiceDraftExplicitTagsRef.current = true;
-        const notes = 'notes' in parsed ? parsed.notes : undefined;
-        applyVoiceFields({ ...parsed, notes: undefined }, Boolean(voiceConnection));
-        if (notes || overflow) {
-          setCreateDraftContent((current) => [current.trim(), notes?.trim(), overflow]
-            .filter(Boolean).join('\n\n'));
-        }
+        applyVoiceFields(parsed, Boolean(voiceConnection), source === 'navigation' || createDrawerEditingTodoIdRef.current === null);
         setVoiceNote(parsed.note);
+        lastVoiceTranscriptRef.current = parsed.transcript;
+        triggerSubtleHaptic();
       } catch (error) {
+        console.warn('[VoiceInput] processing error:', error instanceof Error ? error.message : String(error));
         if (isCurrent()) {
           const message = voiceRequestRef.current?.signal.aborted
-            ? 'The OpenAI voice request timed out. Please try again.'
+            ? 'The voice request timed out. Please try again.'
             : error instanceof Error ? error.message : 'Transcription failed.';
           Alert.alert('Voice input', message);
         }
       } finally {
         clearTimeout(timeout);
+        liveVoice?.close();
+        if (liveVoiceRef.current === liveVoice) liveVoiceRef.current = null;
         if (audioPath) NativeModules.VoiceInput.deleteRecording(audioPath);
         void pendingWhisper?.then((context) => context.release()).catch(() => undefined);
         if (session === voiceSessionRef.current) {
           voiceRequestRef.current = null;
           voiceSourceRef.current = null;
           voiceActionRef.current = false;
+          setVoiceProcessingTranscript('');
           setVoiceStatus('idle');
         }
       }
       return;
     }
+    Keyboard.dismiss();
     voiceActionRef.current = true;
     voiceSourceRef.current = source;
+    setVoiceProcessingTranscript('');
     setVoiceStatus('preparing');
     setVoiceNote('');
     let started = false;
+    let liveVoice: ReturnType<typeof startLiveVoiceTranscription> | undefined;
     try {
       const permission = PermissionsAndroid.PERMISSIONS.RECORD_AUDIO;
       const hasPermission = await PermissionsAndroid.check(permission);
-      if (!isCurrent() || voiceHoldRef.current !== source) return;
+      if (!isCurrent()) return;
       if (!hasPermission) {
         const granted = await PermissionsAndroid.request(permission);
-        if (isCurrent() && granted !== PermissionsAndroid.RESULTS.GRANTED) {
+        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
+          if (!isCurrent()) return;
           Alert.alert('Microphone permission', 'Allow microphone access to use voice input.');
+          return;
         }
-        return;
+        if (!isCurrent()) return;
       }
-      Keyboard.dismiss();
-      const modelPath: string | null = voiceConnection ? null : await NativeModules.VoiceInput.prepareModel();
-      if (!isCurrent() || voiceHoldRef.current !== source) return;
-      await NativeModules.VoiceInput.start();
-      if (!isCurrent() || voiceHoldRef.current !== source) {
+      const modelPath: string | null = activeConnection ? null : await NativeModules.VoiceInput.prepareModel();
+      if (!isCurrent()) return;
+      if (activeConnection && voiceLiveTranscribeEnabled && NativeModules.VoiceInput.startStreaming) {
+        const knownLists = collectListNodeLabels(listMenuTreeRef.current);
+        const knownTags = normalizeTodoTags([
+          ...customTagsRef.current,
+          ...todosRef.current.flatMap((todo) => todo.tags),
+        ]);
+        liveVoice = startLiveVoiceTranscription(activeConnection, voiceLanguage, { lists: knownLists, knownTags });
+        liveVoiceRef.current = liveVoice;
+        await NativeModules.VoiceInput.startStreaming(liveVoice.id);
+      } else {
+        await NativeModules.VoiceInput.start();
+      }
+      if (!isCurrent()) {
         if (session === voiceSessionRef.current) NativeModules.VoiceInput.cancel();
         return;
       }
@@ -18753,37 +19092,113 @@ function TodoApp() {
       }
       started = true;
       setVoiceStatus('recording');
-      voiceHoldTimeoutRef.current = setTimeout(() => {
-        if (voiceHoldRef.current !== source || voiceStatusRef.current !== 'recording') return;
-        cancelVoiceInput();
-        Alert.alert('Voice recording cancelled', 'Hold the microphone to speak, then release within 20 seconds.');
-      }, VOICE_HOLD_LIMIT_SECONDS * 1000);
+      triggerSubtleHaptic();
     } catch (error) {
       if (isCurrent()) {
         Alert.alert('Voice input', error instanceof Error ? error.message : 'Could not start voice input.');
       }
     } finally {
+      if (!started) {
+        liveVoice?.close();
+        if (liveVoiceRef.current === liveVoice) liveVoiceRef.current = null;
+      }
       if (session === voiceSessionRef.current) {
         voiceActionRef.current = false;
         if (!started) {
-          voiceHoldRef.current = null;
           voiceSourceRef.current = null;
           setVoiceStatus('idle');
         }
       }
     }
   }, [
-    applyVoiceControl, applyVoiceFields, cancelVoiceInput, closeCreateDrawer, closeSettingsModal, navTab, openCreateDrawer,
-    searchMode, searchQuickFilters.list, setVoiceStatus, showVoiceSearch, todoTextMaxLength,
-    voiceConnection, voiceConnectionReady, voiceLanguage,
+    applyVoiceControl, applyVoiceFields, closeCreateDrawer, closeSettingsModal,
+    createDraftContent, createDraftFilters, createDraftPinned, createDraftTags, loadStoredVoiceConnection, navTab, openCreateDrawer, openCreateDrawerFromTodoSettings,
+    searchMode, searchQuickFilters.list, setVoiceStatus, showVoiceSearch,
+    voiceConnection, voiceConnectionReady, voiceLanguage, voiceLiveTranscribeEnabled,
   ]);
+
+  const toggleVoiceRecording = (source: VoiceSource, target: 'title' | 'content' = 'title') => {
+    const activeSource = voiceSourceRef.current;
+    if (voiceStatusRef.current === 'recording' && activeSource) {
+      void handleVoiceRecording(activeSource, false);
+    } else {
+      void handleVoiceRecording(source, true, target);
+    }
+  };
+
+  const restartVoiceRecordingWithLanguage = useCallback((overrideLanguage?: VoiceLanguage) => {
+    const activeSource = voiceSourceRef.current ?? (createDrawerVisibleRef.current ? 'drawer' : 'navigation');
+    const activeTarget = voiceTargetRef.current;
+    if (overrideLanguage) setVoiceLanguage(overrideLanguage);
+    cancelVoiceInput();
+    setTimeout(() => {
+      void handleVoiceRecordingRef.current(activeSource, true, activeTarget);
+    }, 80);
+  }, [cancelVoiceInput]);
+
+  const restartVoiceRecording = useCallback(() => {
+    restartVoiceRecordingWithLanguage();
+  }, [restartVoiceRecordingWithLanguage]);
+
+  const cycleVoiceLanguage = useCallback(() => {
+    const nextLanguage: VoiceLanguage = voiceLanguage === 'auto' ? 'tr' : voiceLanguage === 'tr' ? 'en' : 'auto';
+    if (voiceStatusRef.current === 'recording') {
+      restartVoiceRecordingWithLanguage(nextLanguage);
+    } else {
+      setVoiceLanguage(nextLanguage);
+    }
+  }, [restartVoiceRecordingWithLanguage, voiceLanguage]);
+
+  const stopNavigationVoiceRecording = useCallback(() => {
+    const activeSource = voiceSourceRef.current ?? 'navigation';
+    void handleVoiceRecordingRef.current(activeSource, false);
+  }, []);
+
+  const stopDrawerVoiceRecording = useCallback(() => {
+    const activeSource = voiceSourceRef.current ?? 'drawer';
+    void handleVoiceRecordingRef.current(activeSource, false);
+  }, []);
+
+  const handleVoiceRecordingRef = useRef(handleVoiceRecording);
+  handleVoiceRecordingRef.current = handleVoiceRecording;
+
+  useEffect(() => {
+    if (voiceStatus !== 'recording') return undefined;
+    // Cost safety guards: auto-cancel after 20s of initial silence, auto-finish at 90s max.
+    let heardActivity = false;
+    const liveVoice = liveVoiceRef.current;
+    const unsubLevel = liveVoice?.subscribeLevel((level) => {
+      if (level >= 0.08) heardActivity = true;
+    });
+    const silenceTimer = setTimeout(() => {
+      if (voiceStatusRef.current !== 'recording') return;
+      const hasTranscript = Boolean(liveVoice?.getPartial().trim());
+      if (liveVoice && !hasTranscript && !heardActivity) {
+        cancelVoiceInput();
+      }
+    }, 20_000);
+    const maxDurationTimer = setTimeout(() => {
+      const activeSource = voiceSourceRef.current;
+      if (voiceStatusRef.current === 'recording' && activeSource) {
+        void handleVoiceRecordingRef.current(activeSource, false);
+      }
+    }, 90_000);
+    return () => {
+      unsubLevel?.();
+      clearTimeout(silenceTimer);
+      clearTimeout(maxDurationTimer);
+    };
+  }, [cancelVoiceInput, voiceStatus]);
 
   useEffect(() => {
     if (!voiceWidgetPrompt || !appLockState.ready || appLockState.locked || !startupDataReady || !voiceConnectionReady) return;
-    setVoiceWidgetPrompt(false);
-    void handleVoiceHold('navigation', true);
-    setTimeout(() => { void handleVoiceHold('navigation', false); }, 8_000);
-  }, [voiceWidgetPrompt, appLockState.ready, appLockState.locked, startupDataReady, voiceConnectionReady, handleVoiceHold]);
+    const timer = setTimeout(() => {
+      setVoiceWidgetPrompt(false);
+      if (voiceStatusRef.current !== 'idle') cancelVoiceInput();
+      void handleVoiceRecordingRef.current('navigation', true);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [voiceWidgetPrompt, appLockState.ready, appLockState.locked, startupDataReady, voiceConnectionReady, cancelVoiceInput]);
 
   useEffect(() => {
     if (navTab !== 'search') {
@@ -20318,7 +20733,7 @@ function TodoApp() {
                 onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                 onEnterSelectMode={enterTodoSelectMode}
                 onOpenContentLink={showTodoContentLinkOptions}
-                onOpenDetail={openTodoDetailModal}
+                onOpenDetail={openPresetTodoDetail}
                 onOpenMenu={openMenuForTodoAction}
                 onSetDone={setTodoDone}
                 onTouchStart={markTodoRowTouchStart(todo.id)}
@@ -20328,7 +20743,6 @@ function TodoApp() {
                 showOverdueMetaTags={showOverdueMetaTags}
                 showPriorityRail={false}
                 swipeDisabled={quickPresetScreenSwipeEnabled}
-                viewportWidth={windowWidth}
               />
             </View>
           </View>
@@ -20407,7 +20821,7 @@ function TodoApp() {
                 onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                 onEnterSelectMode={enterTodoSelectMode}
                 onOpenContentLink={showTodoContentLinkOptions}
-                onOpenDetail={openTodoDetailModal}
+                onOpenDetail={openPresetTodoDetail}
                 onOpenMenu={openMenuForTodoAction}
                 onSetDone={setTodoDone}
                 onTouchStart={markTodoRowTouchStart(todo.id)}
@@ -20418,7 +20832,6 @@ function TodoApp() {
                 showOverdueMetaTags={showOverdueMetaTags}
                 showPriorityRail={false}
                 swipeDisabled={quickPresetScreenSwipeEnabled}
-                viewportWidth={windowWidth}
               />
             </View>
           </View>
@@ -20603,7 +21016,7 @@ function TodoApp() {
                 onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                 onEnterSelectMode={enterTodoSelectMode}
                 onOpenContentLink={showTodoContentLinkOptions}
-                onOpenDetail={openTodoDetailModal}
+                onOpenDetail={openPresetTodoDetail}
                 onOpenMenu={openMenuForTodoAction}
                 onSetDone={setTodoDone}
                 onTouchStart={markTodoRowTouchStart(todo.id)}
@@ -20613,7 +21026,6 @@ function TodoApp() {
                 showOverdueMetaTags={showOverdueMetaTags}
                 showPriorityRail={false}
                 swipeDisabled={quickPresetScreenSwipeEnabled}
-                viewportWidth={windowWidth}
               />
             </View>
           </View>
@@ -20780,7 +21192,7 @@ function TodoApp() {
                     onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                     onEnterSelectMode={enterTodoSelectMode}
                     onOpenContentLink={showTodoContentLinkOptions}
-                    onOpenDetail={openTodoDetailModal}
+                    onOpenDetail={openPresetTodoDetail}
                     onOpenMenu={openMenuForTodoAction}
                     onSetDone={setTodoDone}
                     onTouchStart={markTodoRowTouchStart(todo.id)}
@@ -20791,7 +21203,6 @@ function TodoApp() {
                     showOverdueMetaTags={showOverdueMetaTags}
                     showPriorityRail={false}
                     swipeDisabled={quickPresetScreenSwipeEnabled}
-                    viewportWidth={windowWidth}
                   />
                 </View>
               );
@@ -20840,7 +21251,7 @@ function TodoApp() {
             onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
             onEnterSelectMode={enterTodoSelectMode}
             onOpenContentLink={showTodoContentLinkOptions}
-            onOpenDetail={openTodoDetailModal}
+            onOpenDetail={openPresetTodoDetail}
             onOpenMenu={openMenuForTodoAction}
             onSetDone={setTodoDone}
             onTouchStart={markTodoRowTouchStart(item.todo.id)}
@@ -20849,7 +21260,6 @@ function TodoApp() {
             selectMode={todoSelectMode}
             showOverdueMetaTags={showOverdueMetaTags}
             swipeDisabled={quickPresetScreenSwipeEnabled}
-            viewportWidth={windowWidth}
           />
         </View>
       );
@@ -20877,6 +21287,7 @@ function TodoApp() {
       openCreateDrawerFromTodoSettings,
       openCreateDrawerWithFilters,
       openTodoDetailModal,
+      openPresetTodoDetail,
       renderTodoSectionAddButton,
       openMenuForTodoAction,
       pendingDeleteIds,
@@ -21718,8 +22129,22 @@ function TodoApp() {
                         }
 
                         return (
-                          <Swipeable
+                          <View
                             key={todo.id}
+                            onLayout={(event) => {
+                              if (pendingRoutineFocusRef.current !== todo.id) return;
+                              const rowY = event.nativeEvent.layout.y;
+                              setTimeout(() => {
+                                if (pendingRoutineFocusRef.current !== todo.id) return;
+                                notificationListRef.current?.scrollToOffset({
+                                  animated: true,
+                                  offset: Math.max(0, 12 + detailOneHandedSpace + 24 + rowY - 24),
+                                });
+                                pendingRoutineFocusRef.current = null;
+                              }, 200);
+                            }}
+                          >
+                          <Swipeable
                             childrenContainerStyle={styles.notificationLogSwipeChildren}
                             containerStyle={styles.routineNotificationSwipeShell}
                             dragOffsetFromLeftEdge={12}
@@ -21743,7 +22168,7 @@ function TodoApp() {
                               </View>
                             )}
                           >
-                            <View style={styles.routineNotificationRow}>
+                            <View style={[styles.routineNotificationRow, focusedRoutineId === todo.id && styles.routineNotificationRowFocused]}>
                               <Pressable
                                 accessibilityHint="Swipe left to reveal Delete."
                                 accessibilityLabel={`${todo.text}. ${formatHabitIntervalLabel(
@@ -21814,6 +22239,7 @@ function TodoApp() {
                               </Pressable>
                             </View>
                           </Swipeable>
+                          </View>
                         );
                       })}
                     </View>
@@ -22165,12 +22591,19 @@ function TodoApp() {
 
         </View>
 
-        {voiceWidgetPrompt && appLockState.ready && !appLockState.locked ? (
-          <View style={{ position: 'absolute', bottom: BOTTOM_NAV_RESERVED_HEIGHT + 12, right: 16,
-            backgroundColor: '#293C35', borderRadius: 12, padding: 12, maxWidth: 250 }}>
-            <Text style={{ color: 'white' }}>Hold the microphone below to speak.</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Dismiss voice widget prompt"
-              onPress={() => setVoiceWidgetPrompt(false)}><Text style={{ color: 'white', marginTop: 6 }}>Dismiss</Text></Pressable>
+        {voiceWidgetPrompt && appLockState.ready && !appLockState.locked && voiceConnectionReady && !voiceConnection ? (
+          <View style={styles.voiceWidgetFallbackBanner}>
+            <Text style={styles.voiceWidgetFallbackText}>
+              Tap the microphone below to start or stop recording.
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss voice widget prompt"
+              hitSlop={8}
+              onPress={() => setVoiceWidgetPrompt(false)}
+            >
+              <Text style={styles.voiceWidgetFallbackDismiss}>Dismiss</Text>
+            </Pressable>
           </View>
         ) : null}
 
@@ -22310,11 +22743,10 @@ function TodoApp() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Voice command"
-                accessibilityHint="Hold to speak. Release to process a command."
+                accessibilityHint="Tap to start or stop recording."
                 accessibilityState={{ busy: voiceStatus === 'processing' || voiceStatus === 'preparing' }}
                 disabled={!voiceConnectionReady}
-                onPressIn={() => { void handleVoiceHold('navigation', true); }}
-                onPressOut={() => { void handleVoiceHold('navigation', false); }}
+                onPress={() => toggleVoiceRecording('navigation')}
                 style={({ pressed }) => [styles.bottomNavItem, pressed && styles.bottomNavItemPressed]}
               >
                 <Ionicons
@@ -23413,40 +23845,109 @@ function TodoApp() {
                     activeTodoDetailExpanded && styles.todoDetailHeaderExpanded,
                   ]}
                 >
-                  <TextInput
-                    autoCapitalize="sentences"
-                    autoCorrect
-                    editable={activeTodoDetailCanEdit}
-                    multiline
-                    onChangeText={setActiveTodoDetailDraftText}
-                    onSubmitEditing={() => todoDetailContentInputRef.current?.focus()}
-                    placeholder="Task title"
-                    placeholderTextColor="#B5ADA5"
-                    returnKeyType="next"
-                    selectionColor={TODO_DETAIL_SELECTION_COLOR}
-                    scrollEnabled={false}
-                    style={styles.todoDetailTitleInput}
-                    textAlignVertical="top"
-                    value={activeTodoDetailDraftText}
-                  />
+                  {activeTodoDetailEditingTitle && activeTodoDetailCanEdit ? (
+                    <TextInput
+                      accessibilityLabel="Task title"
+                      autoCapitalize="sentences"
+                      autoCorrect
+                      autoFocus
+                      multiline
+                      onBlur={() => setActiveTodoDetailEditingTitle(false)}
+                      onChangeText={setActiveTodoDetailDraftText}
+                      onSubmitEditing={() => setActiveTodoDetailContentActive(true)}
+                      placeholder="Task title"
+                      placeholderTextColor="#B5ADA5"
+                      returnKeyType="next"
+                      scrollEnabled
+                      selectionColor={TODO_DETAIL_SELECTION_COLOR}
+                      style={[
+                        styles.todoDetailTitleInput,
+                        {
+                          maxHeight: todoDetailTitleInputMaxHeight,
+                          minHeight: Math.min(
+                            todoDetailTitleInputMaxHeight,
+                            todoDetailTitlePreviewHeightRef.current,
+                          ),
+                        },
+                      ]}
+                      submitBehavior="submit"
+                      textAlignVertical="top"
+                      value={activeTodoDetailDraftText}
+                    />
+                  ) : (
+                    <ScrollView
+                      nestedScrollEnabled
+                      showsVerticalScrollIndicator={activeTodoDetailDraftText.length > 120}
+                      style={[
+                        styles.todoDetailTitlePreview,
+                        { maxHeight: todoDetailTitleInputMaxHeight },
+                      ]}
+                    >
+                      <Pressable
+                        accessibilityHint={activeTodoDetailCanEdit ? 'Edit task title' : undefined}
+                        accessibilityRole={activeTodoDetailCanEdit ? 'button' : undefined}
+                        disabled={!activeTodoDetailCanEdit}
+                        onLayout={(event) => {
+                          todoDetailTitlePreviewHeightRef.current = event.nativeEvent.layout.height;
+                        }}
+                        onPress={() => setActiveTodoDetailEditingTitle(true)}
+                      >
+                        <Text
+                          style={[
+                            styles.todoDetailTitleText,
+                            !activeTodoDetailDraftText && styles.todoDetailTitlePlaceholder,
+                          ]}
+                        >
+                          {activeTodoDetailDraftText || 'Task title'}
+                        </Text>
+                      </Pressable>
+                    </ScrollView>
+                  )}
                 </View>
                 <View
                   style={[
                     styles.todoDetailContentContainer,
                     activeTodoDetailExpanded && styles.todoDetailContentContainerExpanded,
+                    !activeTodoDetailContentActive && styles.todoDetailContentContainerCompact,
                   ]}
                 >
-                  {activeTodoDetailDraftContentForSave.length === 0 ? (
-                    <View pointerEvents="none" style={styles.todoDetailContentPlaceholderLayer}>
-                      <Text style={styles.todoDetailContentPlaceholder}>Content</Text>
-                    </View>
-                  ) : null}
-                  {activeTodoDetailCanEdit ? (
+                  {(!activeTodoDetailContentActive || !activeTodoDetailCanEdit) && (
+                    <Pressable
+                      accessibilityLabel={activeTodoDetailContentActive ? 'Collapse content' : 'Open content'}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: activeTodoDetailContentActive }}
+                      onPress={() => setActiveTodoDetailContentActive((current) => !current)}
+                      style={styles.todoDetailContentPreview}
+                    >
+                      <Text
+                        ellipsizeMode="tail"
+                        numberOfLines={activeTodoDetailContentActive ? 1 : (activeTodoDetailExpanded ? 8 : 3)}
+                        style={[
+                          styles.todoDetailContentPreviewText,
+                          (activeTodoDetailContentActive || !activeTodoDetailDraftContentForSave) &&
+                            styles.todoDetailContentPreviewPlaceholder,
+                        ]}
+                      >
+                        {activeTodoDetailContentActive
+                          ? 'Content'
+                          : activeTodoDetailDraftContentForSave || 'Content'}
+                      </Text>
+                      <Ionicons
+                        color="#8B8178"
+                        name={activeTodoDetailContentActive ? 'chevron-up' : 'chevron-down'}
+                        size={16}
+                        style={{ marginTop: 2 }}
+                      />
+                    </Pressable>
+                  )}
+                  {activeTodoDetailContentActive && (activeTodoDetailCanEdit ? (
                     <TextInput
                       ref={todoDetailContentInputRef}
                       autoCapitalize="sentences"
                       autoCorrect
+                      autoFocus
                       multiline
+                      onBlur={() => setActiveTodoDetailContentActive(false)}
                       onChangeText={handleActiveTodoDetailContentChange}
                       onSelectionChange={(event) => {
                         setActiveTodoDetailContentSelection(event.nativeEvent.selection);
@@ -23462,6 +23963,7 @@ function TodoApp() {
                         activeTodoDetailExpanded
                           ? styles.todoDetailContentInputExpanded
                           : { maxHeight: todoDetailContentInputMaxHeight },
+                        keyboardOverlayInset > 0 && styles.todoDetailContentInputKeyboard,
                       ]}
                       textAlignVertical="top"
                       value={activeTodoDetailDraftContent}
@@ -23483,7 +23985,7 @@ function TodoApp() {
                         text={activeTodoDetailDraftContent}
                       />
                     </RememberedScrollView>
-                  )}
+                  ))}
                 </View>
                 <View style={styles.todoDetailFooterActions}>
                   <Pressable
@@ -23863,7 +24365,7 @@ function TodoApp() {
               ]}
             >
               <Animated.View
-                pointerEvents={createDrawerVisible ? 'auto' : 'none'}
+                pointerEvents={createDrawerVisible && voiceStatus === 'idle' ? 'auto' : 'none'}
                 style={[
                   styles.createDrawer,
                   !createDrawerPicker &&
@@ -23872,6 +24374,7 @@ function TodoApp() {
                   createDrawerUsesFullScreen && styles.createDrawerExpanded,
                   createDrawerListPickerHalfSheet && styles.createDrawerListPickerSheet,
                   createDrawerUsesTallEditLayout && { height: createDrawerTallEditHeight },
+                  voiceStatus !== 'idle' && { opacity: 0 },
                 ]}
               >
                 {!createDrawerExpanded && createDrawerPicker ? (
@@ -24111,81 +24614,142 @@ function TodoApp() {
                       createDrawerUsesTallEditLayout && styles.createDrawerEditorExpanded,
                     ]}
                   >
-                    <View
-                      accessibilityElementsHidden={createCommandPaletteVisible}
-                      importantForAccessibility={
-                        createCommandPaletteVisible ? 'no-hide-descendants' : 'auto'
-                      }
-                      pointerEvents={createCommandPaletteVisible ? 'none' : 'auto'}
-                      style={[
-                        styles.createDrawerTitleRow,
-                        !createDrawerExpanded && styles.createDrawerTitleRowPrompt,
-                        createCommandPaletteVisible && styles.createDrawerTitleRowCommandHidden,
-                      ]}
-                    >
-                      {!createCommandPaletteVisible ? (
-                        <TextInput
-                          key={createDrawerEditingTodoId ?? 'new-todo-title'}
-                          ref={createInputRef}
-                          autoCapitalize="sentences"
-                          autoCorrect
-                          multiline
-                          onChangeText={handleCreateDraftTextChange}
-                          onFocus={() => setCreateDrawerFocusedField('title')}
-                          onSelectionChange={(event) => {
-                            createDraftSelectionRef.current = event.nativeEvent.selection;
-                          }}
-                          onSubmitEditing={submitCreateTodo}
-                          onTouchCancel={cancelCreateEditorTouch}
-                          onTouchEnd={() => handleCreateEditorTouchEnd('title')}
-                          onTouchMove={handleCreateEditorTouchMove}
-                          onTouchStart={(event) => handleCreateEditorTouchStart('title', event)}
-                          placeholder="Title"
-                          placeholderTextColor="#D1D3D6"
-                          returnKeyType="done"
-                          selectionColor={TODO_DETAIL_SELECTION_COLOR}
-                          scrollEnabled={false}
-                          showSoftInputOnFocus={createEditorSoftInputEnabled}
+                    {!createCommandPaletteVisible ? (
+                      <View
+                        onLayout={createDrawerHasBoundedFields ? (event) => {
+                          setCreateDrawerFieldsHeight(Math.floor(event.nativeEvent.layout.height));
+                        } : undefined}
+                        style={createDrawerHasBoundedFields && styles.createDrawerFieldsFill}
+                      >
+                        <View
                           style={[
-                            styles.createDrawerTitleInput,
-                            !createDrawerExpanded && styles.createDrawerTitleInputPrompt,
-                            createDrawerTitleTextStyle,
+                            styles.createDrawerTitleRow,
+                            { maxHeight: createDrawerTitleMaxHeight },
                           ]}
-                          submitBehavior="submit"
-                          textAlignVertical="top"
-                          value={createDraftText}
-                        />
-                      ) : null}
-                      {Platform.OS === 'android' && !createCommandPaletteVisible ? (
-                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                          <Pressable accessibilityRole="button" accessibilityLabel={`Voice language: ${voiceLanguage}. Tap to change.`}
-                            disabled={voiceStatus !== 'idle'} onPress={() => setVoiceLanguage((current) => current === 'auto' ? 'tr' : current === 'tr' ? 'en' : 'auto')}
-                            style={{ paddingVertical: 8, paddingHorizontal: 3 }}>
-                            <Text style={{ color: '#5F6368', fontSize: 12 }}>{voiceLanguage === 'auto' ? 'Auto' : voiceLanguage.toUpperCase()}</Text>
-                          </Pressable>
-                          <Pressable accessibilityRole="button" accessibilityLabel="Voice input"
-                            accessibilityHint="Hold to speak. Release to process a command."
-                            disabled={!voiceConnectionReady}
-                            onPressIn={() => { void handleVoiceHold('drawer', true); }}
-                            onPressOut={() => { void handleVoiceHold('drawer', false); }}
-                            hitSlop={8} style={{ padding: 8 }}>
-                            <Ionicons name={voiceStatus === 'recording' ? 'mic' : 'mic-outline'} color={voiceStatus === 'recording' ? '#D14A42' : '#5F6368'} size={24} />
-                          </Pressable>
+                        >
+                          <TextInput
+                            key={createDrawerEditingTodoId ?? 'new-todo-title'}
+                            ref={createInputRef}
+                            autoCapitalize="sentences"
+                            autoCorrect
+                            multiline
+                            onChangeText={handleCreateDraftTextChange}
+                            onFocus={() => setCreateDrawerFocusedField('title')}
+                            onSelectionChange={(event) => {
+                              createDraftSelectionRef.current = event.nativeEvent.selection;
+                            }}
+                            onSubmitEditing={submitCreateTodo}
+                            onTouchCancel={cancelCreateEditorTouch}
+                            onTouchEnd={() => handleCreateEditorTouchEnd('title')}
+                            onTouchMove={handleCreateEditorTouchMove}
+                            onTouchStart={(event) => handleCreateEditorTouchStart('title', event)}
+                            placeholder="Title"
+                            placeholderTextColor="#D1D3D6"
+                            returnKeyType="done"
+                            selectionColor={TODO_DETAIL_SELECTION_COLOR}
+                            scrollEnabled
+                            showSoftInputOnFocus={createEditorSoftInputEnabled}
+                            style={[
+                              styles.createDrawerTitleInput,
+                              createDrawerTitleTextStyle,
+                              { maxHeight: createDrawerTitleMaxHeight },
+                            ]}
+                            submitBehavior="submit"
+                            textAlignVertical="top"
+                            value={createDraftText}
+                          />
                         </View>
-                      ) : null}
-                    </View>
-                    {voiceStatus !== 'idle' ? (
-                      <Text accessibilityLiveRegion="polite" style={{ color: '#5F6368', fontSize: 13, paddingBottom: 6 }}>
-                        {voiceStatus === 'preparing' ? (voiceConnection ? 'Preparing microphone…' : 'Preparing offline speech model…')
-                          : voiceStatus === 'recording' ? 'Listening… Release the microphone when finished.'
-                            : voiceConnection ? 'Transcribing and parsing with OpenAI…' : 'Transcribing on this device…'}
-                      </Text>
+                        <View
+                          style={[
+                            styles.createDrawerContentSection,
+                            createDrawerHasBoundedFields
+                              ? styles.createDrawerFieldsFill
+                              : {
+                                minHeight: CREATE_DRAWER_CONTENT_PREVIEW_HEIGHT,
+                                maxHeight: createDrawerContentMaxHeight,
+                              },
+                          ]}
+                        >
+                          {createDrawerEditingTodoId && createEditorInitialContentTapTarget ? (
+                            <ScrollView
+                              key={createDrawerEditingTodoId}
+                              ref={createInitialContentScrollRef}
+                              contentOffset={{ x: 0, y: 0 }}
+                              contentContainerStyle={styles.createDrawerInitialContentScrollContent}
+                              nestedScrollEnabled
+                              showsVerticalScrollIndicator={false}
+                              style={createDrawerHasBoundedFields ? styles.createDrawerFieldsFill : { maxHeight: createDrawerContentMaxHeight }}
+                            >
+                              <Pressable
+                                accessibilityLabel="Focus content and open keyboard"
+                                accessibilityRole="button"
+                                onPress={handleCreateEditorFirstContentTap}
+                                style={styles.createDrawerInitialContentTapTarget}
+                              >
+                                <TodoContentLinkText
+                                  onOpenLinkOptions={showTodoContentLinkOptions}
+                                  style={[
+                                    styles.createDrawerInitialContentText,
+                                    createDrawerContentTextStyle,
+                                    !createDraftContent &&
+                                      styles.createDrawerInitialContentPlaceholder,
+                                  ]}
+                                  text={createDraftContent || 'Content'}
+                                />
+                              </Pressable>
+                            </ScrollView>
+                          ) : (
+                            <TextInput
+                              key={createDrawerEditingTodoId ?? 'new-todo-content'}
+                              ref={createContentInputRef}
+                              autoCapitalize="sentences"
+                              autoCorrect
+                              multiline
+                              onBlur={() => setCreateDrawerContentFocused(false)}
+                              onChangeText={handleCreateDraftContentChange}
+                              onFocus={handleCreateDraftContentFocus}
+                              onSelectionChange={(event) => {
+                                createDraftContentSelectionRef.current = event.nativeEvent.selection;
+                              }}
+                              onTouchCancel={cancelCreateEditorTouch}
+                              onTouchEnd={() => handleCreateEditorTouchEnd('content')}
+                              onTouchMove={handleCreateEditorTouchMove}
+                              onTouchStart={(event) => handleCreateEditorTouchStart('content', event)}
+                              placeholder="Content"
+                              placeholderTextColor="#B5ADA5"
+                              selectionColor={TODO_DETAIL_SELECTION_COLOR}
+                              scrollEnabled
+                              showSoftInputOnFocus={createEditorSoftInputEnabled}
+                              style={[
+                                styles.createDrawerContentInput,
+                                createDrawerHasBoundedFields
+                                  ? styles.createDrawerFieldsFill
+                                  : { maxHeight: createDrawerContentMaxHeight },
+                                createDrawerContentTextStyle,
+                              ]}
+                              textAlignVertical="top"
+                              value={createDraftContent}
+                            />
+                          )}
+                        </View>
+                      </View>
                     ) : null}
                     {!createCommandPaletteVisible && !createDrawerEditingTodoId && createDraftFilters.list.length > 1 ? (
                       <Text style={styles.settingsRowSubtitle}>{createDraftFilters.list.join(', ')}</Text>
                     ) : null}
                     {!createCommandPaletteVisible && voiceNote ? (
-                      <Text accessibilityLiveRegion="polite" style={styles.settingsRowSubtitle}>{voiceNote}</Text>
+                      <View accessibilityLiveRegion="polite" style={styles.createDrawerVoiceNoteBanner}>
+                        <Ionicons name="information-circle-outline" size={16} color="#4A5A88" />
+                        <Text style={styles.createDrawerVoiceNoteText}>{voiceNote}</Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="Dismiss voice note"
+                          hitSlop={8}
+                          onPress={() => setVoiceNote('')}
+                        >
+                          <Ionicons name="close" size={16} color="#6E7896" />
+                        </Pressable>
+                      </View>
                     ) : null}
                     {!createCommandPaletteVisible && createDrawerReminder.habitHours ? (
                       <Pressable
@@ -24212,85 +24776,6 @@ function TodoApp() {
                         onSelect={applyCreateCommand}
                         query={createCommandQuery}
                       />
-                    ) : null}
-                    {!createCommandPaletteVisible ? (
-                      createDrawerEditingTodoId && createEditorInitialContentTapTarget ? (
-                        <ScrollView
-                          key={createDrawerEditingTodoId}
-                          ref={createInitialContentScrollRef}
-                          contentOffset={{ x: 0, y: 0 }}
-                          contentContainerStyle={[
-                            styles.createDrawerInitialContentScrollContent,
-                            !createDrawerExpanded &&
-                              styles.createDrawerInitialContentScrollContentPrompt,
-                          ]}
-                          nestedScrollEnabled
-                          showsVerticalScrollIndicator={false}
-                          style={[
-                            styles.createDrawerInitialContentScroll,
-                            createDrawerExpanded
-                              ? styles.createDrawerContentInputExpanded
-                              : styles.createDrawerInitialContentScrollPrompt,
-                            createDrawerUsesTallEditLayout &&
-                              styles.createDrawerContentInputExpanded,
-                          ]}
-                        >
-                          <Pressable
-                            accessibilityLabel={
-                              createEditorInitialContentTapTarget === 'content'
-                                ? 'Focus content and open keyboard'
-                                : 'Focus title and open keyboard'
-                            }
-                            accessibilityRole="button"
-                            onPress={handleCreateEditorFirstContentTap}
-                            style={styles.createDrawerInitialContentTapTarget}
-                          >
-                            <TodoContentLinkText
-                              onOpenLinkOptions={showTodoContentLinkOptions}
-                              style={[
-                                styles.createDrawerInitialContentText,
-                                createDrawerContentTextStyle,
-                                !createDraftContent &&
-                                  styles.createDrawerInitialContentPlaceholder,
-                              ]}
-                              text={createDraftContent || 'Content'}
-                            />
-                          </Pressable>
-                        </ScrollView>
-                      ) : (
-                        <TextInput
-                          key={createDrawerEditingTodoId ?? 'new-todo-content'}
-                          ref={createContentInputRef}
-                          autoCapitalize="sentences"
-                          autoCorrect
-                          multiline
-                          onChangeText={handleCreateDraftContentChange}
-                          onFocus={handleCreateDraftContentFocus}
-                          onSelectionChange={(event) => {
-                            createDraftContentSelectionRef.current = event.nativeEvent.selection;
-                          }}
-                          onTouchCancel={cancelCreateEditorTouch}
-                          onTouchEnd={() => handleCreateEditorTouchEnd('content')}
-                          onTouchMove={handleCreateEditorTouchMove}
-                          onTouchStart={(event) => handleCreateEditorTouchStart('content', event)}
-                          placeholder="Content"
-                          placeholderTextColor="#B5ADA5"
-                          selectionColor={TODO_DETAIL_SELECTION_COLOR}
-                          scrollEnabled
-                          showSoftInputOnFocus={createEditorSoftInputEnabled}
-                          style={[
-                            styles.createDrawerContentInput,
-                            createDrawerExpanded
-                              ? styles.createDrawerContentInputExpanded
-                              : styles.createDrawerContentInputPrompt,
-                            createDrawerUsesTallEditLayout &&
-                              styles.createDrawerContentInputExpanded,
-                            createDrawerContentTextStyle,
-                          ]}
-                          textAlignVertical="top"
-                          value={createDraftContent}
-                        />
-                      )
                     ) : null}
                   </View>
                 )}
@@ -24433,6 +24918,34 @@ function TodoApp() {
                   </ScrollView>
                   {!createDrawerPicker ? (
                     <>
+                      {Platform.OS === 'android' ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            createDrawerFocusedField === 'content'
+                              ? 'Voice input for content'
+                              : 'Voice input for task'
+                          }
+                          accessibilityHint="Tap to start or stop recording."
+                          disabled={!voiceConnectionReady}
+                          hitSlop={8}
+                          onPress={() => toggleVoiceRecording(
+                            'drawer',
+                            createDrawerFocusedField === 'content' ? 'content' : 'title',
+                          )}
+                          style={({ pressed }) => [
+                            styles.createDrawerToolbarButton,
+                            voiceStatus === 'recording' && styles.createDrawerToolbarButtonActive,
+                            pressed && styles.createDrawerToolbarButtonPressed,
+                          ]}
+                        >
+                          <Ionicons
+                            color={voiceStatus === 'recording' ? '#D14A42' : '#5F6368'}
+                            name={voiceStatus === 'recording' ? 'mic' : 'mic-outline'}
+                            size={21}
+                          />
+                        </Pressable>
+                      ) : null}
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={
@@ -24509,6 +25022,22 @@ function TodoApp() {
                 ) : null}
               </Animated.View>
             </KeyboardStickyView>
+            {voiceStatus !== 'idle' && createDrawerVisible ? (
+              <VoiceListeningIndicator
+                bottomInset={Platform.OS === 'android' ? 20 : 28}
+                dimmed={false}
+                draftTitle={createDraftText.trim()}
+                language={voiceLanguage}
+                liveVoice={liveVoiceRef.current}
+                onCancel={cancelVoiceInput}
+                onCycleLanguage={cycleVoiceLanguage}
+                onRestart={restartVoiceRecording}
+                onStop={stopDrawerVoiceRecording}
+                processingTranscript={voiceProcessingTranscript}
+                status={voiceStatus}
+                windowHeight={windowHeight}
+              />
+            ) : null}
           </View>
         </CreateDrawerHost>
 
@@ -24632,98 +25161,234 @@ function TodoApp() {
             >
               <BiometricLockSetting />
               {Platform.OS === 'android' ? (
-                <View style={styles.settingsCard}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityState={{ expanded: voiceSettingsExpanded, disabled: !voiceConnectionReady }}
-                    disabled={!voiceConnectionReady}
-                    onPress={() => {
-                      setVoiceRelayUrl(voiceConnection?.url ?? '');
-                      setVoiceRelayToken('');
-                      setVoiceSettingsExpanded((current) => !current);
-                    }}
-                    style={styles.settingsOptionRow}
-                  >
-                    <View style={styles.settingsRowTextWrap}>
-                      <Text style={styles.settingsRowTitle}>Voice input</Text>
-                      <Text style={styles.settingsRowSubtitle}>
-                        {voiceConnection ? 'OpenAI transcribes recordings and interprets voice commands.' : 'Whisper transcribes recordings on this device.'}
+                <View style={styles.settingsSection}>
+                  <View style={styles.settingsSectionHeader}>
+                    <SettingsSectionTitleButton
+                      expanded={voiceSettingsExpanded}
+                      onPress={() => {
+                        if (!voiceConnectionReady) return;
+                        setVoiceRelayUrl(voiceConnection?.url ?? '');
+                        setVoiceRelayToken('');
+                        setVoiceSettingsExpanded((current) => !current);
+                      }}
+                      subtitle={
+                        voiceConnection
+                          ? `Cloud · ${voiceLiveTranscribeEnabled ? 'Live Transcribe (Soniox)' : 'Economy mode'}`
+                          : 'Offline Whisper on this device'
+                      }
+                      title="Voice input"
+                    />
+                    <Pressable
+                      accessibilityLabel={`${voiceSettingsExpanded ? 'Collapse' : 'Expand'} Voice input section`}
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: voiceSettingsExpanded, disabled: !voiceConnectionReady }}
+                      disabled={!voiceConnectionReady}
+                      hitSlop={SETTINGS_SECTION_TOGGLE_HIT_SLOP}
+                      onPress={() => {
+                        setVoiceRelayUrl(voiceConnection?.url ?? '');
+                        setVoiceRelayToken('');
+                        setVoiceSettingsExpanded((current) => !current);
+                      }}
+                      style={({ pressed }) => [
+                        styles.settingsSectionChevronButton,
+                        pressed && styles.settingsSectionChevronButtonPressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.settingsSectionChevron,
+                          voiceSettingsExpanded && styles.settingsSectionChevronExpanded,
+                        ]}
+                      >
+                        ›
                       </Text>
-                    </View>
-                    <Text style={styles.settingsOptionValue}>{voiceConnection ? 'OpenAI' : 'Offline'}</Text>
-                  </Pressable>
+                    </Pressable>
+                  </View>
+
                   {voiceSettingsExpanded ? (
-                    <View style={{ gap: 8, padding: 12 }}>
-                      <Text style={styles.settingsRowSubtitle}>
-                        OpenAI mode sends your recording, list names, and tag names to your voice relay for speech recognition and parsing.
-                      </Text>
-                      <TextInput
-                        accessibilityLabel="Voice relay URL"
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        keyboardType="url"
-                        onChangeText={setVoiceRelayUrl}
-                        placeholder="https://your-relay.example/voice"
-                        style={styles.settingsAddListInput}
-                        value={voiceRelayUrl}
-                      />
-                      <TextInput
-                        accessibilityLabel="Voice relay access token"
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        onChangeText={setVoiceRelayToken}
-                        placeholder="Relay access token"
-                        secureTextEntry
-                        style={styles.settingsAddListInput}
-                        value={voiceRelayToken}
-                      />
-                      <Pressable
-                        accessibilityRole="button"
-                        disabled={voiceSettingsSaving}
-                        onPress={() => { void saveVoiceConnection(true); }}
-                        style={styles.settingsPrimaryButton}
-                      >
-                        <Text style={styles.settingsPrimaryButtonText}>Use OpenAI</Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => {
-                          void Linking.sendIntent('android.settings.ACCESSIBILITY_SETTINGS')
-                            .catch(() => Alert.alert('Voice Access', 'Open Android Settings → Accessibility → Voice Access.'));
-                        }}
-                        style={styles.settingsRestoreButton}
-                      >
-                        <Text style={styles.settingsRestoreButtonText}>Android Voice Access settings</Text>
-                      </Pressable>
+                    <View style={styles.settingsCard}>
+                      {voiceConnection ? (
+                        <Pressable
+                          accessibilityRole="switch"
+                          accessibilityLabel="Live transcribe while speaking"
+                          accessibilityState={{ checked: voiceLiveTranscribeEnabled }}
+                          onPress={toggleVoiceLiveTranscribe}
+                          style={styles.settingsOptionRow}
+                        >
+                          <View style={styles.settingsRowTextWrap}>
+                            <Text style={styles.settingsRowTitle}>Live Transcribe</Text>
+                            <Text style={styles.settingsRowSubtitle}>
+                              {voiceLiveTranscribeEnabled
+                                ? 'Real-time captions via Soniox (~$0.002/min) + smart parsing.'
+                                : 'Economy mode: transcribes after stop (~$0.0045/min).'}
+                            </Text>
+                          </View>
+                          <Text style={styles.settingsOptionValue}>{voiceLiveTranscribeEnabled ? 'On' : 'Economy'}</Text>
+                        </Pressable>
+                      ) : null}
+
                       {voiceConnection ? (
                         <Pressable
                           accessibilityRole="button"
-                          disabled={voiceSettingsSaving}
-                          onPress={() => { void saveVoiceConnection(false); }}
-                          style={styles.settingsRestoreButton}
+                          accessibilityState={{ expanded: voiceRelayFormExpanded }}
+                          onPress={() => {
+                            setVoiceRelayUrl(voiceConnection.url);
+                            setVoiceRelayToken('');
+                            setVoiceRelayFormExpanded((current) => !current);
+                          }}
+                          style={[
+                            styles.settingsOptionRow,
+                            { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E7EB' },
+                          ]}
                         >
-                          <Text style={styles.settingsRestoreButtonText}>Use offline voice input</Text>
+                          <View style={styles.settingsRowTextWrap}>
+                            <Text style={styles.settingsRowTitle}>Voice relay server</Text>
+                            <Text style={styles.settingsRowSubtitle} numberOfLines={1}>
+                              {voiceConnection.url.replace(/^https?:\/\//, '')}
+                            </Text>
+                          </View>
+                          <Text style={styles.settingsOptionValue}>{voiceRelayFormExpanded ? 'Hide' : 'Edit'}</Text>
                         </Pressable>
                       ) : null}
+
+                      {!voiceConnection || voiceRelayFormExpanded ? (
+                        <View
+                          style={{
+                            gap: 8,
+                            paddingHorizontal: 14,
+                            paddingVertical: 12,
+                            ...(voiceConnection
+                              ? { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E7EB' }
+                              : {}),
+                          }}
+                        >
+                          <Text style={styles.settingsRowSubtitle}>
+                            Cloud voice streams live speech through your relay and parses tasks with your lists and tags.
+                          </Text>
+                          <TextInput
+                            accessibilityLabel="Voice relay URL"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            keyboardType="url"
+                            onChangeText={setVoiceRelayUrl}
+                            placeholder="https://your-relay.example/voice"
+                            style={styles.settingsAddListInput}
+                            value={voiceRelayUrl}
+                          />
+                          <TextInput
+                            accessibilityLabel="Voice relay access token"
+                            autoCapitalize="none"
+                            autoCorrect={false}
+                            onChangeText={setVoiceRelayToken}
+                            placeholder="Relay access token"
+                            secureTextEntry
+                            style={styles.settingsAddListInput}
+                            value={voiceRelayToken}
+                          />
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={voiceSettingsSaving}
+                            onPress={() => {
+                              void saveVoiceConnection(true).then(() => setVoiceRelayFormExpanded(false));
+                            }}
+                            style={styles.settingsPrimaryButton}
+                          >
+                            <Text style={styles.settingsPrimaryButtonText}>
+                              {voiceConnection ? 'Save relay settings' : 'Enable cloud voice'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : null}
+
+                      <View
+                        style={{
+                          gap: 8,
+                          paddingHorizontal: 14,
+                          paddingVertical: 12,
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: '#E5E7EB',
+                        }}
+                      >
+                        <Pressable
+                          accessibilityRole="button"
+                          onPress={() => {
+                            void Linking.sendIntent('android.settings.ACCESSIBILITY_SETTINGS')
+                              .catch(() => Alert.alert('Voice Access', 'Open Android Settings → Accessibility → Voice Access.'));
+                          }}
+                          style={styles.settingsRestoreButton}
+                        >
+                          <Text style={styles.settingsRestoreButtonText}>Android Voice Access settings</Text>
+                        </Pressable>
+                        {voiceConnection ? (
+                          <Pressable
+                            accessibilityRole="button"
+                            disabled={voiceSettingsSaving}
+                            onPress={() => { void saveVoiceConnection(false); }}
+                            style={styles.settingsRestoreButton}
+                          >
+                            <Text style={styles.settingsRestoreButtonText}>Switch to offline voice</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
                     </View>
                   ) : null}
                 </View>
               ) : null}
-              <View style={styles.settingsCard}>
-                {(['routine', 'item'] as const).map((kind) => (
-                  <Pressable key={kind} accessibilityRole="switch"
-                    accessibilityLabel={`Show ${kind === 'routine' ? 'routine' : 'item'} notification content`}
-                    accessibilityState={{ checked: notificationContent[kind], disabled: !notificationContentReady }}
-                    disabled={!notificationContentReady}
-                    onPress={() => { void changeNotificationContent(kind); }}
-                    style={styles.settingsOptionRow}>
-                    <View style={styles.settingsRowTextWrap}>
-                      <Text style={styles.settingsRowTitle}>Show {kind === 'routine' ? 'routine' : 'item'} notification content</Text>
-                      <Text style={styles.settingsRowSubtitle}>When off, notifications use a generic label.</Text>
-                    </View>
-                    <Text style={styles.settingsOptionValue}>{notificationContent[kind] ? 'On' : 'Off'}</Text>
+
+              <View style={styles.settingsSection}>
+                <View style={styles.settingsSectionHeader}>
+                  <SettingsSectionTitleButton
+                    expanded={settingsNotificationsExpanded}
+                    onPress={() => setSettingsNotificationsExpanded((current) => !current)}
+                    subtitle={`Routine ${notificationContent.routine ? 'On' : 'Off'} · Item ${notificationContent.item ? 'On' : 'Off'}`}
+                    title="Notification privacy"
+                  />
+                  <Pressable
+                    accessibilityLabel={`${settingsNotificationsExpanded ? 'Collapse' : 'Expand'} Notification privacy section`}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: settingsNotificationsExpanded }}
+                    hitSlop={SETTINGS_SECTION_TOGGLE_HIT_SLOP}
+                    onPress={() => setSettingsNotificationsExpanded((current) => !current)}
+                    style={({ pressed }) => [
+                      styles.settingsSectionChevronButton,
+                      pressed && styles.settingsSectionChevronButtonPressed,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.settingsSectionChevron,
+                        settingsNotificationsExpanded && styles.settingsSectionChevronExpanded,
+                      ]}
+                    >
+                      ›
+                    </Text>
                   </Pressable>
-                ))}
+                </View>
+
+                {settingsNotificationsExpanded ? (
+                  <View style={styles.settingsCard}>
+                    {(['routine', 'item'] as const).map((kind, index) => (
+                      <Pressable
+                        key={kind}
+                        accessibilityRole="switch"
+                        accessibilityLabel={`Show ${kind === 'routine' ? 'routine' : 'item'} notification content`}
+                        accessibilityState={{ checked: notificationContent[kind], disabled: !notificationContentReady }}
+                        disabled={!notificationContentReady}
+                        onPress={() => { void changeNotificationContent(kind); }}
+                        style={[
+                          styles.settingsOptionRow,
+                          index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E5E7EB' },
+                        ]}
+                      >
+                        <View style={styles.settingsRowTextWrap}>
+                          <Text style={styles.settingsRowTitle}>Show {kind === 'routine' ? 'routine' : 'item'} notification content</Text>
+                          <Text style={styles.settingsRowSubtitle}>When off, notifications use a generic label.</Text>
+                        </View>
+                        <Text style={styles.settingsOptionValue}>{notificationContent[kind] ? 'On' : 'Off'}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
               </View>
               <View style={styles.settingsSection}>
                 <View style={styles.settingsSectionHeader}>
@@ -26877,13 +27542,718 @@ function TodoApp() {
             </View>
           </View>
         </Modal>
+        {voiceStatus !== 'idle' && !createDrawerVisible ? (
+          <VoiceListeningIndicator
+            bottomInset={Platform.OS === 'android' ? 20 : 28}
+            language={voiceLanguage}
+            liveVoice={liveVoiceRef.current}
+            onCancel={cancelVoiceInput}
+            onCycleLanguage={cycleVoiceLanguage}
+            onRestart={restartVoiceRecording}
+            onStop={stopNavigationVoiceRecording}
+            processingTranscript={voiceProcessingTranscript}
+            status={voiceStatus}
+            windowHeight={windowHeight}
+          />
+        ) : null}
         </View>
       </SafeAreaView>
     </GestureHandlerRootView>
   );
 }
 
+const DEVICE_PREFERS_TURKISH = (() => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale.toLowerCase().startsWith('tr');
+  } catch {
+    return false;
+  }
+})();
+
+const subscribeToEmptyVoice = () => () => {};
+const EMPTY_LIVE_VOICE_SNAPSHOT: LiveVoiceSnapshot = {
+  status: 'closed',
+  provider: null,
+  fallbackReason: null,
+  partial: '',
+  settled: '',
+  active: '',
+  level: 0,
+};
+const getEmptyVoiceSnapshot = () => EMPTY_LIVE_VOICE_SNAPSHOT;
+
+function formatElapsedSeconds(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+const VoiceElapsedTimer = React.memo(function VoiceElapsedTimer({ active }: { active: boolean }) {
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!active) {
+      setElapsedSeconds(0);
+      return undefined;
+    }
+    setElapsedSeconds(0);
+    const startedAt = Date.now();
+    const timer = setInterval(() => {
+      const next = Math.floor((Date.now() - startedAt) / 1000);
+      setElapsedSeconds((current) => (current === next ? current : next));
+    }, 500);
+    return () => clearInterval(timer);
+  }, [active]);
+
+  if (!active) return null;
+  return <Text style={styles.voiceListeningTimerText}>{formatElapsedSeconds(elapsedSeconds)}</Text>;
+});
+
+const VoiceListeningIndicator = React.memo(function VoiceListeningIndicator({
+  bottomInset,
+  dimmed = true,
+  draftTitle = '',
+  language,
+  liveVoice,
+  onCancel,
+  onCycleLanguage,
+  onRestart,
+  onStop,
+  processingTranscript,
+  status,
+  windowHeight,
+}: {
+  bottomInset: number;
+  dimmed?: boolean;
+  draftTitle?: string;
+  language: VoiceLanguage;
+  liveVoice: ReturnType<typeof startLiveVoiceTranscription> | null;
+  onCancel: () => void;
+  onCycleLanguage: () => void;
+  onRestart: () => void;
+  onStop: () => void;
+  processingTranscript: string;
+  status: 'preparing' | 'recording' | 'processing';
+  windowHeight: number;
+}) {
+  const turkish = language === 'tr' || (language === 'auto' && DEVICE_PREFERS_TURKISH);
+  const snapshot = useSyncExternalStore(
+    liveVoice?.subscribe ?? subscribeToEmptyVoice,
+    liveVoice?.getSnapshot ?? getEmptyVoiceSnapshot,
+  );
+  const transcriptScrollRef = useRef<ScrollView>(null);
+  const userScrolledUpRef = useRef(false);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
+  const pulse = useRef(new Animated.Value(0)).current;
+  const caretOpacity = useRef(new Animated.Value(1)).current;
+  const levelScale = useRef(new Animated.Value(1)).current;
+  const sheetEnter = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(sheetEnter, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+      isInteraction: false,
+    }).start();
+  }, [sheetEnter]);
+
+  useEffect(() => {
+    if (status !== 'recording' || !liveVoice?.subscribeLevel) {
+      levelScale.setValue(1);
+      return undefined;
+    }
+    return liveVoice.subscribeLevel((nextLevel) => {
+      Animated.timing(levelScale, {
+        toValue: 1 + nextLevel * 0.1,
+        duration: 110,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+        isInteraction: false,
+      }).start();
+    });
+  }, [levelScale, liveVoice, status]);
+
+  const rawTranscript = status === 'processing'
+    ? (processingTranscript || snapshot.partial)
+    : snapshot.partial;
+  const formatted = useMemo(() => formatLiveTranscriptDisplay(rawTranscript), [rawTranscript]);
+
+  const scrollTranscriptToEnd = useCallback((force = false) => {
+    if (!force && userScrolledUpRef.current) return;
+    transcriptScrollRef.current?.scrollToEnd({ animated: false });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!formatted.full) {
+      userScrolledUpRef.current = false;
+      setShowJumpToLatest(false);
+      return;
+    }
+    const frame = requestAnimationFrame(() => scrollTranscriptToEnd(false));
+    return () => cancelAnimationFrame(frame);
+  }, [formatted.full, scrollTranscriptToEnd]);
+
+  useEffect(() => {
+    if (status !== 'recording') {
+      pulse.setValue(0);
+      caretOpacity.setValue(0);
+      return undefined;
+    }
+    const pulseAnimation = Animated.loop(Animated.timing(pulse, {
+      toValue: 1,
+      duration: 1200,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+      isInteraction: false,
+    }));
+    const caretAnimation = Animated.loop(Animated.sequence([
+      Animated.timing(caretOpacity, { toValue: 1, duration: 420, useNativeDriver: true, isInteraction: false }),
+      Animated.timing(caretOpacity, { toValue: 0.15, duration: 420, useNativeDriver: true, isInteraction: false }),
+    ]));
+    pulseAnimation.start();
+    caretAnimation.start();
+    return () => {
+      pulseAnimation.stop();
+      caretAnimation.stop();
+    };
+  }, [caretOpacity, pulse, status]);
+
+  const handleTranscriptScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const distanceFromBottom = contentSize.height - (contentOffset.y + layoutMeasurement.height);
+    const awayFromBottom = distanceFromBottom > 36;
+    userScrolledUpRef.current = awayFromBottom;
+    setShowJumpToLatest(awayFromBottom);
+  }, []);
+
+  const jumpToLatest = useCallback(() => {
+    userScrolledUpRef.current = false;
+    setShowJumpToLatest(false);
+    scrollTranscriptToEnd(true);
+  }, [scrollTranscriptToEnd]);
+
+  const isRecording = status === 'recording';
+  const isProcessing = status === 'processing';
+  const isPreparing = status === 'preparing';
+  const liveState = snapshot.status;
+  const isEconomyOrFallback = !liveVoice || liveState === 'fallback';
+  const statusColor = isProcessing
+    ? THEME_ACCENT
+    : isPreparing || (!isEconomyOrFallback && liveState === 'connecting')
+      ? '#E59A24'
+      : liveState === 'fallback'
+        ? '#E59A24'
+        : '#1FA961';
+  const providerTag = snapshot.provider === 'soniox'
+    ? ' · Soniox'
+    : snapshot.provider === 'openai'
+      ? ' · OpenAI'
+      : '';
+  const statusText = isProcessing
+    ? (turkish ? 'Görev hazırlanıyor' : 'Parsing task')
+    : isPreparing
+      ? (turkish ? 'Mikrofon hazırlanıyor' : 'Preparing microphone')
+      : liveState === 'live'
+        ? `${turkish ? 'Canlı döküm' : 'Live'}${providerTag}`
+        : snapshot.fallbackReason === 'soniox_balance'
+          ? (turkish ? 'Soniox bakiye yok · Kaydediliyor' : 'Soniox empty · Recording')
+          : isEconomyOrFallback
+            ? (turkish ? 'Ses kaydediliyor' : 'Recording')
+            : (turkish ? 'Bağlanıyor' : 'Connecting');
+  const languageTag = language === 'auto' ? 'TR/EN' : language.toUpperCase();
+  const transcriptMaxHeight = Math.max(
+    132,
+    Math.min(260, Math.round((windowHeight - bottomInset) * 0.36)),
+  );
+
+  return (
+    <View
+      pointerEvents="auto"
+      style={[
+        styles.voiceListeningOverlay,
+        !dimmed && styles.voiceListeningOverlayTransparent,
+      ]}
+    >
+      <Animated.View
+        style={[
+          styles.voiceListeningSheet,
+          {
+            paddingBottom: bottomInset + 14,
+            opacity: sheetEnter,
+            transform: [{
+              translateY: sheetEnter.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }),
+            }],
+          },
+        ]}
+      >
+        <View style={styles.voiceListeningHandle} />
+        <View style={styles.voiceListeningHeader}>
+          <View style={styles.voiceListeningStatusGroup}>
+            <View style={[styles.voiceListeningStatusDot, { backgroundColor: statusColor }]} />
+            <Text numberOfLines={1} style={styles.voiceListeningStatusText}>{statusText}</Text>
+            <VoiceElapsedTimer active={isRecording} />
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={turkish ? `Dil: ${languageTag}. Değiştirmek için dokun.` : `Language: ${languageTag}. Tap to switch.`}
+            disabled={isProcessing}
+            hitSlop={8}
+            onPress={onCycleLanguage}
+            style={({ pressed }) => [
+              styles.voiceListeningLangChip,
+              pressed && styles.voiceListeningButtonPressed,
+            ]}
+          >
+            <Text style={styles.voiceListeningLangText}>{languageTag}</Text>
+          </Pressable>
+        </View>
+
+        {draftTitle ? (
+          <View style={styles.voiceListeningContextChip}>
+            <Ionicons name="create-outline" size={14} color="#6D7482" />
+            <Text numberOfLines={1} ellipsizeMode="tail" style={styles.voiceListeningContextText}>
+              {turkish ? `Taslak: ${draftTitle}` : `Draft: ${draftTitle}`}
+            </Text>
+          </View>
+        ) : null}
+
+        <View style={[styles.voiceListeningTranscriptCard, { maxHeight: transcriptMaxHeight }]}>
+          {formatted.full ? (
+            <ScrollView
+              ref={transcriptScrollRef}
+              accessibilityLabel={turkish ? 'Canlı döküm' : 'Live transcript'}
+              nestedScrollEnabled
+              onContentSizeChange={() => scrollTranscriptToEnd(false)}
+              onLayout={() => scrollTranscriptToEnd(false)}
+              onScroll={handleTranscriptScroll}
+              scrollEventThrottle={64}
+              showsVerticalScrollIndicator
+              style={styles.voiceListeningTranscript}
+              contentContainerStyle={styles.voiceListeningTranscriptContent}
+            >
+              <Text style={styles.voiceListeningTranscriptText}>
+                {formatted.leading ? (
+                  <Text style={styles.voiceListeningTranscriptLeading}>
+                    {`${formatted.leading} `}
+                  </Text>
+                ) : null}
+                <Text style={styles.voiceListeningTranscriptRecent}>
+                  {formatted.recent}
+                </Text>
+                {isRecording ? (
+                  <Animated.Text style={[styles.voiceListeningCaret, { opacity: caretOpacity }]}>
+                    {' ▎'}
+                  </Animated.Text>
+                ) : null}
+              </Text>
+            </ScrollView>
+          ) : (
+            <View style={styles.voiceListeningEmptyBody}>
+              <Text style={styles.voiceListeningHintText}>
+                {isProcessing
+                  ? (turkish ? 'Ses yazıya çevrilip ayrıştırılıyor' : 'Transcribing and structuring your task')
+                  : turkish
+                    ? 'Konuşun — düzeltmek için “hayır o değil …” diyebilirsiniz'
+                    : 'Speak naturally — say “no, not that …” to self-correct'}
+              </Text>
+            </View>
+          )}
+          {showJumpToLatest ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={turkish ? 'En son kelimelere git' : 'Jump to latest words'}
+              onPress={jumpToLatest}
+              style={styles.voiceListeningJumpButton}
+            >
+              <Ionicons name="arrow-down" size={13} color="#FFFFFF" />
+              <Text style={styles.voiceListeningJumpText}>
+                {turkish ? 'En son' : 'Latest'}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        <View style={styles.voiceListeningControls}>
+          <View style={styles.voiceListeningSideSlot}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={turkish ? 'Ses girişini iptal et' : 'Cancel voice input'}
+              hitSlop={10}
+              onPress={onCancel}
+              style={({ pressed }) => [
+                styles.voiceListeningSideAction,
+                pressed && styles.voiceListeningButtonPressed,
+              ]}
+            >
+              <View style={styles.voiceListeningSideCircle}>
+                <Ionicons name="close" size={22} color="#4B515E" />
+              </View>
+              <Text style={styles.voiceListeningSideLabel}>
+                {turkish ? 'İptal' : 'Cancel'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.voiceListeningCenterSlot}>
+            {isRecording ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={turkish ? 'Kaydı durdur ve uygula' : 'Stop recording and apply'}
+                onPress={onStop}
+                style={({ pressed }) => [
+                  styles.voiceListeningPrimaryAction,
+                  pressed && styles.voiceListeningButtonPressed,
+                ]}
+              >
+                <View style={styles.voiceListeningBadgeWrap}>
+                  <Animated.View style={[styles.voiceListeningPulse, {
+                    opacity: pulse.interpolate({ inputRange: [0, 1], outputRange: [0.45, 0] }),
+                    transform: [{ scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.38] }) }],
+                  }]} />
+                  <Animated.View style={[styles.voiceListeningBadge, { transform: [{ scale: levelScale }] }]}>
+                    <Ionicons name="stop" size={26} color="#FFFFFF" />
+                  </Animated.View>
+                </View>
+                <Text style={styles.voiceListeningPrimaryLabel}>
+                  {turkish ? 'Bitir' : 'Done'}
+                </Text>
+              </Pressable>
+            ) : (
+              <View style={styles.voiceListeningPrimaryAction}>
+                <View style={[styles.voiceListeningBadge, styles.voiceListeningBadgeBusy]}>
+                  <ActivityIndicator color="#FFFFFF" size="small" />
+                </View>
+                <Text style={styles.voiceListeningPrimaryLabelBusy}>
+                  {isProcessing ? (turkish ? 'İşleniyor' : 'Working') : (turkish ? 'Hazırlanıyor' : 'Starting')}
+                </Text>
+              </View>
+            )}
+          </View>
+
+          <View style={[styles.voiceListeningSideSlot, styles.voiceListeningSideSlotEnd]}>
+            {isRecording ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={turkish ? 'Kaydı baştan al' : 'Restart recording'}
+                hitSlop={10}
+                onPress={onRestart}
+                style={({ pressed }) => [
+                  styles.voiceListeningSideAction,
+                  pressed && styles.voiceListeningButtonPressed,
+                ]}
+              >
+                <View style={styles.voiceListeningSideCircle}>
+                  <Ionicons name="refresh" size={20} color="#4B515E" />
+                </View>
+                <Text style={styles.voiceListeningSideLabel}>
+                  {turkish ? 'Tekrar' : 'Redo'}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </Animated.View>
+    </View>
+  );
+});
+
 const styles = StyleSheet.create({
+  voiceListeningOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingTop: 24,
+    backgroundColor: 'rgba(18, 22, 32, 0.34)',
+    zIndex: 40,
+  },
+  voiceListeningOverlayTransparent: {
+    backgroundColor: 'transparent',
+  },
+  voiceListeningSheet: {
+    width: '100%',
+    maxWidth: 520,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    gap: 12,
+    borderTopWidth: 1,
+    borderColor: 'rgba(28, 32, 42, 0.08)',
+    shadowColor: '#121826',
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 12,
+  },
+  voiceListeningHandle: {
+    alignSelf: 'center',
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#DFE4EC',
+    marginBottom: 2,
+  },
+  voiceWidgetFallbackBanner: {
+    position: 'absolute',
+    bottom: BOTTOM_NAV_RESERVED_HEIGHT + 12,
+    right: 16,
+    maxWidth: 260,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: THEME_BORDER,
+    shadowColor: '#121826',
+    shadowOpacity: 0.1,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 8,
+    gap: 6,
+  },
+  voiceWidgetFallbackText: {
+    color: THEME_TEXT,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  voiceWidgetFallbackDismiss: {
+    color: THEME_ACCENT,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  voiceListeningHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  voiceListeningStatusGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+  },
+  voiceListeningStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  voiceListeningStatusText: {
+    color: '#2B303A',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  voiceListeningTimerText: {
+    color: '#8A919E',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  voiceListeningContextChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    maxWidth: '100%',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    backgroundColor: '#F3F5F8',
+  },
+  voiceListeningContextText: {
+    color: '#5C6473',
+    fontSize: 12,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  createDrawerVoiceNoteBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    marginBottom: 8,
+    borderRadius: 10,
+    backgroundColor: '#F3F6FD',
+    borderWidth: 1,
+    borderColor: '#DCE5F8',
+  },
+  createDrawerVoiceNoteText: {
+    flex: 1,
+    color: '#38466B',
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  voiceListeningLangChip: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: '#F2F4F8',
+  },
+  voiceListeningLangText: {
+    color: '#5E6675',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+  },
+  voiceListeningTranscriptCard: {
+    position: 'relative',
+    width: '100%',
+    minHeight: 84,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: '#F7F9FC',
+    borderWidth: 1,
+    borderColor: '#E9EDF4',
+  },
+  voiceListeningTranscript: {
+    flexGrow: 0,
+    flexShrink: 1,
+    width: '100%',
+  },
+  voiceListeningTranscriptContent: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  voiceListeningTranscriptText: {
+    fontSize: 17,
+    lineHeight: 25,
+  },
+  voiceListeningTranscriptLeading: {
+    color: '#8C93A1',
+    fontWeight: '400',
+  },
+  voiceListeningTranscriptRecent: {
+    color: '#1A1E26',
+    fontWeight: '500',
+  },
+  voiceListeningCaret: {
+    color: '#E04848',
+    fontWeight: '700',
+  },
+  voiceListeningEmptyBody: {
+    paddingHorizontal: 16,
+    paddingVertical: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceListeningHintText: {
+    color: '#8890A0',
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  voiceListeningJumpButton: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: THEME_ACCENT,
+  },
+  voiceListeningJumpText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  voiceListeningControls: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    width: '100%',
+    paddingTop: 6,
+    paddingHorizontal: 6,
+  },
+  voiceListeningSideSlot: {
+    flex: 1,
+    alignItems: 'flex-start',
+  },
+  voiceListeningSideSlotEnd: {
+    alignItems: 'flex-end',
+  },
+  voiceListeningCenterSlot: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  voiceListeningSideAction: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minWidth: 52,
+  },
+  voiceListeningSideCircle: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    backgroundColor: '#F2F4F8',
+    borderWidth: 1,
+    borderColor: '#E5E9F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voiceListeningSideLabel: {
+    color: '#636B7A',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  voiceListeningPrimaryAction: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  voiceListeningBadgeWrap: {
+    width: 68,
+    height: 68,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'visible',
+  },
+  voiceListeningButtonPressed: {
+    opacity: 0.76,
+    transform: [{ scale: 0.96 }],
+  },
+  voiceListeningBadge: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#E04848',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#E04848',
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  voiceListeningBadgeBusy: {
+    backgroundColor: THEME_ACCENT,
+    shadowColor: THEME_ACCENT,
+  },
+  voiceListeningPulse: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 34,
+    backgroundColor: 'rgba(224, 72, 72, 0.22)',
+  },
+  voiceListeningPrimaryLabel: {
+    color: '#C83737',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  voiceListeningPrimaryLabelBusy: {
+    color: THEME_ACCENT,
+    fontSize: 12,
+    fontWeight: '700',
+  },
   root: {
     flex: 1,
   },
@@ -27231,14 +28601,26 @@ const styles = StyleSheet.create({
   todoDetailCheckboxButton: {
     marginRight: 'auto',
   },
+  todoDetailTitlePreview: {
+    flex: 1,
+    minHeight: 34,
+    minWidth: 0,
+  },
+  todoDetailTitleText: {
+    color: THEME_TEXT,
+    fontSize: 21,
+    fontWeight: FONT_REGULAR,
+    lineHeight: TODO_DETAIL_TITLE_LINE_HEIGHT,
+  },
+  todoDetailTitlePlaceholder: {
+    color: '#B5ADA5',
+  },
   todoDetailTitleInput: {
     color: THEME_TEXT,
     flex: 1,
     fontSize: 21,
-    fontWeight: FONT_SEMIBOLD,
-    letterSpacing: 0,
-    lineHeight: 27,
-    maxHeight: 88,
+    fontWeight: FONT_REGULAR,
+    lineHeight: TODO_DETAIL_TITLE_LINE_HEIGHT,
     minHeight: 34,
     minWidth: 0,
     paddingHorizontal: 0,
@@ -27267,29 +28649,41 @@ const styles = StyleSheet.create({
     borderColor: '#E8E2DA',
   },
   todoDetailContentContainer: {
-    paddingBottom: 20,
+    borderTopColor: '#ECE9E4',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    flexShrink: 1,
+    paddingBottom: 16,
     paddingHorizontal: 18,
-    paddingTop: 16,
+    paddingTop: 12,
     position: 'relative',
   },
   todoDetailContentContainerExpanded: {
     flex: 1,
   },
-  todoDetailContentPlaceholderLayer: {
-    left: 18,
-    position: 'absolute',
-    top: 16,
-    zIndex: 1,
+  todoDetailContentContainerCompact: {
+    paddingBottom: 8,
+    paddingTop: 8,
   },
-  todoDetailContentPlaceholder: {
-    color: '#B5ADA5',
-    fontSize: 17,
+  todoDetailContentPreview: {
+    alignItems: 'flex-start',
+    flexDirection: 'row',
+    gap: 8,
+    minHeight: 34,
+    paddingVertical: 2,
+  },
+  todoDetailContentPreviewText: {
+    color: '#3A332E',
+    flex: 1,
+    fontSize: 15,
+    lineHeight: 21,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0,
-    lineHeight: 25,
+  },
+  todoDetailContentPreviewPlaceholder: {
+    color: '#8B8178',
   },
   todoDetailContentInput: {
     color: '#3A332E',
+    flexShrink: 1,
     fontSize: 17,
     fontWeight: FONT_REGULAR,
     letterSpacing: 0,
@@ -27299,11 +28693,15 @@ const styles = StyleSheet.create({
     paddingTop: 0,
     paddingBottom: 0,
   },
+  todoDetailContentInputKeyboard: {
+    minHeight: 72,
+  },
   todoDetailContentInputExpanded: {
     flex: 1,
     maxHeight: '100%',
   },
   todoDetailReadonlyContentScroller: {
+    flexShrink: 1,
     minHeight: TODO_DETAIL_CONTENT_INPUT_MIN_HEIGHT,
   },
   deletedTodoDetailHeader: {
@@ -29707,6 +31105,10 @@ const styles = StyleSheet.create({
     minHeight: 64,
     overflow: 'hidden',
   },
+  routineNotificationRowFocused: {
+    borderColor: THEME_ACCENT,
+    borderWidth: 2,
+  },
   routineNotificationRowMain: {
     alignItems: 'center',
     flex: 1,
@@ -30074,72 +31476,36 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
   },
-  createDrawerTitleRowPrompt: {
-    flex: 0,
-    maxHeight: 68,
-    minHeight: 44,
-  },
-  createDrawerTitleRowCommandHidden: {
-    opacity: 0,
-  },
   createDrawerTitleInput: {
     color: THEME_TEXT,
     flex: 1,
-    fontSize: 29,
-    fontWeight: FONT_SEMIBOLD,
-    lineHeight: 38,
-    maxHeight: 92,
-    minHeight: 44,
+    fontWeight: FONT_REGULAR,
+    minHeight: CREATE_DRAWER_MIN_FIELD_HEIGHT,
     minWidth: 0,
     paddingHorizontal: 0,
     paddingVertical: 5,
   },
-  createDrawerTitleInputPrompt: {
-    fontSize: 23,
-    fontWeight: FONT_REGULAR,
-    lineHeight: 30,
-    maxHeight: 68,
-    minHeight: 44,
-    paddingTop: 6,
-    paddingBottom: 0,
+  createDrawerFieldsFill: {
+    flex: 1,
+    minHeight: 0,
+  },
+  createDrawerContentSection: {
+    borderTopColor: '#ECE9E4',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    marginTop: 6,
+    paddingTop: 4,
   },
   createDrawerContentInput: {
     color: '#3A332E',
-    fontSize: 23,
     fontWeight: FONT_REGULAR,
-    lineHeight: 34,
-    maxHeight: 172,
-    minHeight: 118,
     paddingHorizontal: 0,
     paddingTop: 8,
     paddingBottom: 6,
-  },
-  createDrawerContentInputExpanded: {
-    flex: 1,
-    maxHeight: '100%',
-  },
-  createDrawerContentInputPrompt: {
-    fontSize: 20,
-    lineHeight: 27,
-    maxHeight: 92,
-    minHeight: 76,
-    paddingTop: 4,
-  },
-  createDrawerInitialContentScroll: {
-    maxHeight: 172,
-    minHeight: 118,
-  },
-  createDrawerInitialContentScrollPrompt: {
-    maxHeight: 92,
-    minHeight: 76,
   },
   createDrawerInitialContentScrollContent: {
     flexGrow: 1,
     paddingBottom: 6,
     paddingTop: 8,
-  },
-  createDrawerInitialContentScrollContentPrompt: {
-    paddingTop: 4,
   },
   createDrawerInitialContentTapTarget: {
     flexGrow: 1,

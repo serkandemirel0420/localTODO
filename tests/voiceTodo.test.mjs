@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitVoiceTitle, parseVoiceTodo } from '../src/voiceTodo.ts';
+import { parseVoiceTodo } from '../src/voiceTodo.ts';
 
 const now = new Date(2026, 10, 16, 12);
 test('extracts the requested title, date, time, repeat and known list', () => {
@@ -82,26 +82,4 @@ test('keeps the store, corrects buy, and infers Groceries for a shopping task da
   assert.deepEqual(parseVoiceTodo('Tomorrow by milk and cheese from sok market', ['House', 'Groceries'], now), {
     title: 'Buy milk and cheese from Şok Market', date: '2026-11-17', list: 'Groceries',
   });
-});
-
-
-test('preserves overflow from long voice titles without cutting words', () => {
-  const result = fitVoiceTitle('Existing task', 'with several additional details for the content', 30);
-  assert.ok(result.title.length <= 30);
-  assert.equal([result.title, result.overflow].join(' '), 'Existing task with several additional details for the content');
-  assert.deepEqual(fitVoiceTitle('', 'Short task', 30), { title: 'Short task', overflow: '' });
-});
-
-
-test('does not repeat an existing dictated title while preserving new words', () => {
-  assert.deepEqual(fitVoiceTitle('Yarın halıları ser', 'yarın halıları ser.', 100),
-    { title: 'yarın halıları ser.', overflow: '' });
-  assert.deepEqual(fitVoiceTitle('Halıları ser', 'balkona koy', 100),
-    { title: 'Halıları ser balkona koy', overflow: '' });
-});
-
-
-test('replaces the existing dictated phrase when its extracted date was removed', () => {
-  assert.deepEqual(fitVoiceTitle('Yarın halıları ser', 'Halıları ser', 100, true),
-    { title: 'Halıları ser', overflow: '' });
 });

@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRecyclingState } from '@shopify/flash-list';
 import {
   Animated,
   type GestureResponderEvent,
@@ -8,7 +9,6 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  type LayoutChangeEvent,
   View,
 } from 'react-native';
 import {
@@ -34,7 +34,6 @@ import {
   type HiddenMetaTagKind,
   type MetaTagVisibility,
 } from '../metaTags';
-import { hasTodoHabitInterval } from '../reminders';
 import { triggerSubtleHaptic } from '../haptics';
 import {
   getBestOrderedFilterLabel,
@@ -42,7 +41,6 @@ import {
 } from '../todoOptions';
 import { getEffectiveTodoDateLabels } from '../todoDates';
 import {
-  TODO_ROW_TITLE_MAX_CHARS,
   type Todo,
 } from '../todos';
 
@@ -72,10 +70,8 @@ const RIGHT_SWIPE_OPEN_DISTANCE = 38;
 const SWIPE_DRAG_START_DISTANCE = 8;
 const GROUPED_SWIPE_DRAG_START_DISTANCE = 6;
 const GROUPED_SWIPE_DIRECTION_RATIO = 1.1;
-const TODO_ROW_CONTENT_PREVIEW_MAX_LENGTH = TODO_ROW_TITLE_MAX_CHARS;
+const TODO_ROW_CONTENT_PREVIEW_MAX_LENGTH = 60;
 const TODO_ROW_PREVIEW_ELLIPSIS = '...';
-const TODO_ROW_MOBILE_TITLE_WRAP_COLUMN = 28;
-const TODO_ROW_MOBILE_MAX_WIDTH = 480;
 const TODO_ROW_TEXT_RIGHT_INSET = 0;
 const TODO_ROW_GROUPED_TEXT_RIGHT_INSET = 0;
 const TODO_ROW_CHECKBOX_LONG_PRESS_WIDTH = 56;
@@ -322,30 +318,6 @@ const getTodoRowTextPreview = (text: string, maxLength: number) => {
     .trimEnd()}${TODO_ROW_PREVIEW_ELLIPSIS}`;
 };
 
-const wrapTextAtWordBoundaries = (text: string, maxLineLength: number) => {
-  const words = text.split(' ');
-  const lines: string[] = [];
-  let currentLine = '';
-
-  words.forEach((word) => {
-    const nextLine = currentLine ? `${currentLine} ${word}` : word;
-
-    if (currentLine && nextLine.length > maxLineLength) {
-      lines.push(currentLine);
-      currentLine = word;
-      return;
-    }
-
-    currentLine = nextLine;
-  });
-
-  if (currentLine) {
-    lines.push(currentLine);
-  }
-
-  return lines.join('\n');
-};
-
 const getBestTodoDateLabel = (todo: Todo): string => {
   const now = new Date();
   let bestLabel = '';
@@ -528,7 +500,6 @@ export type TodoRowProps = {
   showOverdueMetaTags?: boolean;
   showPriorityRail?: boolean;
   swipeDisabled?: boolean;
-  viewportWidth: number;
 };
 
 function TodoRowComponent({
@@ -563,18 +534,15 @@ function TodoRowComponent({
   showOverdueMetaTags = true,
   showPriorityRail = true,
   swipeDisabled = false,
-  viewportWidth,
 }: TodoRowProps) {
   const swipeableRef = useRef<Swipeable | null>(null);
   const groupedSwipeableRef = useRef<TodoSwipeController | null>(null);
   const createFromSettingsLongPressActiveRef = useRef(false);
   const contentLinkPressActiveRef = useRef(false);
   const pressedFieldRef = useRef<'content' | 'title'>('title');
-  const [isSwipeOpen, setIsSwipeOpen] = useState(false);
-  const [rowHeight, setRowHeight] = useState<number | null>(null);
+  const [isSwipeOpen, setIsSwipeOpen] = useRecyclingState(false, [item.id]);
   const isGroupedLayout = layout === 'grouped';
   const fallbackRowHeight = isGroupedLayout ? GROUPED_ROW_MIN_HEIGHT : 56;
-  const swipeActionAreaHeight = isGroupedLayout ? fallbackRowHeight : rowHeight ?? fallbackRowHeight;
   const swipeActionInset = isGroupedLayout ? 2 : 0;
   const effectiveMetaTagVisibility = applyHiddenMetaTagKinds(
     metaTagVisibility,
@@ -605,21 +573,13 @@ function TodoRowComponent({
     () => item.text.trim().replace(/\s+/g, ' '),
     [item.text],
   );
-  const wrappedDisplayTitle = useMemo(
-    () => (
-      isGroupedLayout && viewportWidth <= TODO_ROW_MOBILE_MAX_WIDTH
-        ? wrapTextAtWordBoundaries(displayTitle, TODO_ROW_MOBILE_TITLE_WRAP_COLUMN)
-        : displayTitle
-    ),
-    [displayTitle, isGroupedLayout, viewportWidth],
-  );
   const searchHighlightTerms = useMemo(
     () => getSearchHighlightTerms(searchHighlightQuery),
     [searchHighlightQuery],
   );
   const highlightedTitlePreview = useMemo(
-    () => renderHighlightedPreview(wrappedDisplayTitle, searchHighlightTerms),
-    [searchHighlightTerms, wrappedDisplayTitle],
+    () => renderHighlightedPreview(displayTitle, searchHighlightTerms),
+    [searchHighlightTerms, displayTitle],
   );
   const renderHighlightedContentSegment = useCallback(
     (text: string) => (
@@ -652,18 +612,6 @@ function TodoRowComponent({
     swipeableRef.current?.close();
     setIsSwipeOpen(false);
   }, [isMenuTarget]);
-
-  const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
-    const nextHeight = Math.round(event.nativeEvent.layout.height);
-
-    if (nextHeight <= 0) {
-      return;
-    }
-
-    setRowHeight((currentHeight) => (
-      currentHeight === nextHeight ? currentHeight : nextHeight
-    ));
-  }, []);
 
   const closeSwipeable = useCallback(() => {
     swipeableRef.current?.close();
@@ -1166,7 +1114,6 @@ function TodoRowComponent({
     >
       <View
         collapsable={false}
-        onLayout={isGroupedLayout ? undefined : handleRowLayout}
         onStartShouldSetResponderCapture={resetPressedField}
         style={styles.rowLongPressTarget}
       >
@@ -1232,7 +1179,8 @@ function TodoRowComponent({
               {hasDisplayTitle ? (
                 <View style={styles.titleBlock}>
                   <Text
-                    numberOfLines={0}
+                    ellipsizeMode="tail"
+                    numberOfLines={2}
                     style={[
                       styles.text,
                       isVisuallyDone && styles.textDone,
@@ -1289,12 +1237,6 @@ function TodoRowComponent({
               )}
             </View>
           </View>
-          {hasTodoHabitInterval(item.filters.reminder) && !selectMode && !isPendingDelete && !swipeDisabled && (
-            <GestureTouchableOpacity accessibilityRole="button" accessibilityLabel={`Add or view logs: ${item.text}`}
-              onPress={() => onOpenDetail(item.id, 'content')} style={styles.routinePlus}>
-              <Ionicons name="add" size={22} color={THEME_ACCENT} />
-            </GestureTouchableOpacity>
-          )}
         </GestureTouchableOpacity>
       </View>
     </LongPressGestureHandler>
@@ -1315,7 +1257,7 @@ function TodoRowComponent({
           style={[
             styles.swipeableContainer,
             isGroupedLayout && styles.swipeableContainerGrouped,
-            { minHeight: swipeActionAreaHeight },
+            { minHeight: fallbackRowHeight },
           ]}
         >
           <View
@@ -1376,7 +1318,7 @@ function TodoRowComponent({
           containerStyle={[
             styles.swipeableContainer,
             isGroupedLayout && styles.swipeableContainerGrouped,
-            { minHeight: swipeActionAreaHeight },
+            { minHeight: fallbackRowHeight },
           ]}
           dragOffsetFromLeftEdge={SWIPE_DRAG_START_DISTANCE}
           dragOffsetFromRightEdge={SWIPE_DRAG_START_DISTANCE}
@@ -1448,7 +1390,6 @@ const areTodoRowPropsEqual = (prev: TodoRowProps, next: TodoRowProps) => (
   prev.onSetDone === next.onSetDone &&
   prev.searchHighlightQuery === next.searchHighlightQuery &&
   prev.searchHighlightContent === next.searchHighlightContent &&
-  prev.viewportWidth === next.viewportWidth &&
   prev.onEnterSelectMode === next.onEnterSelectMode &&
   prev.onTouchStart === next.onTouchStart &&
   prev.onToggleSelect === next.onToggleSelect
@@ -1457,7 +1398,6 @@ const areTodoRowPropsEqual = (prev: TodoRowProps, next: TodoRowProps) => (
 export const TodoRow = React.memo(TodoRowComponent, areTodoRowPropsEqual);
 
 const styles = StyleSheet.create({
-  routinePlus: { width: 36, height: 36, borderRadius: 18, backgroundColor: THEME_ACCENT_SOFT, alignItems: 'center', justifyContent: 'center', marginLeft: 10 },
   shell: {
     alignSelf: 'stretch',
     backgroundColor: 'transparent',

@@ -9,7 +9,7 @@ import {
   increment,
   onSnapshot,
   setDoc,
-  updateDoc,
+  writeBatch,
   type DocumentData,
   type Firestore,
   type Unsubscribe,
@@ -46,10 +46,25 @@ import {
   markRemoteFirebaseRead,
   markRemoteFirebaseWrite,
 } from './firebaseSyncMetaStore';
+import {
+  computeFirebaseRetryDelayMs,
+  FIREBASE_MAX_PULL_RETRY_ATTEMPTS,
+  FIREBASE_MAX_WRITE_RETRY_ATTEMPTS,
+  FIREBASE_NOTIFICATION_LOG_COALESCE_MS,
+  FIREBASE_TODO_WRITE_COALESCE_MS,
+  getCoalescedBatchReason,
+  isFirebaseNotFoundError,
+  isNonRetryableFirebaseError,
+  mergePendingTodoMutation,
+  notificationLogSignature,
+  type PendingTodoMutation,
+} from './firebaseCostHelpers';
 
 const FIREBASE_SCHEMA_VERSION = 2;
 const FIREBASE_WRITE_RETRY_BASE_DELAY_MS = 1000;
 const FIREBASE_WRITE_RETRY_MAX_DELAY_MS = 30000;
+const FIREBASE_PULL_RETRY_BASE_DELAY_MS = 5000;
+const FIREBASE_PULL_RETRY_MAX_DELAY_MS = 60000;
 
 type FirebaseRemoteMeta = {
   reason: string | null;
@@ -107,12 +122,23 @@ export type FirebaseTodosPullResult =
 
 let firebaseWriteQueue = Promise.resolve();
 let firebaseWritesEnabled = false;
+let lastKnownNotificationLogSignature: string | null = null;
+let pendingTodoMutations = new Map<string, PendingTodoMutation>();
+let pendingTodoFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingTodoLocalChangePromise: Promise<{ lastLocalChangeAt: number }> | null = null;
+let pendingTodoFlushResolvers: Array<() => void> = [];
+let pendingNotificationLogEntries: NotificationLogEntry[] | null = null;
+let pendingNotificationLogSignature: string | null = null;
+let pendingNotificationLogFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingNotificationLogLocalChangePromise: Promise<{ lastLocalChangeAt: number }> | null = null;
+let pendingNotificationLogFlushResolvers: Array<() => void> = [];
 
 const waitForFirebaseWriteRetry = (attempt: number) => (
   new Promise((resolve) => {
-    const delay = Math.min(
+    const delay = computeFirebaseRetryDelayMs(
+      attempt,
+      FIREBASE_WRITE_RETRY_BASE_DELAY_MS,
       FIREBASE_WRITE_RETRY_MAX_DELAY_MS,
-      FIREBASE_WRITE_RETRY_BASE_DELAY_MS * (2 ** Math.min(attempt, 5)),
     );
 
     setTimeout(resolve, delay);
@@ -126,7 +152,14 @@ const runFirebaseWriteUntilSynced = async (write: () => Promise<void>) => {
     try {
       await write();
       return;
-    } catch {
+    } catch (error) {
+      if (
+        isNonRetryableFirebaseError(error) ||
+        attempt >= FIREBASE_MAX_WRITE_RETRY_ATTEMPTS
+      ) {
+        throw error;
+      }
+
       await waitForFirebaseWriteRetry(attempt);
       attempt += 1;
     }
@@ -200,31 +233,18 @@ const firebaseReasonTouchesTodos = (reason: string | null) => (
   reason !== 'notification-log-save'
 );
 
-const touchRemoteMeta = async (
-  database: Firestore,
-  userId: string,
-  reason: string,
-  localChangeSyncedAt = 0,
-) => {
-  const updatedAt = Date.now();
+const buildSyncMetaPayload = (reason: string, updatedAt: number) => {
   const touchesTodos = firebaseReasonTouchesTodos(reason);
 
-  await setDoc(
-    syncMetaDocRef(database, userId),
-    {
-      reason,
-      schemaVersion: FIREBASE_SCHEMA_VERSION,
-      // Only todo mutations advance this counter. Notification-only writes can
-      // update the shared sync document without forcing every device to pull todos.
-      ...(touchesTodos ? { todoRevision: increment(1) } : {}),
-      updatedAt,
-      updatedAtIso: new Date(updatedAt).toISOString(),
-    },
-    { merge: true },
-  );
-  await markRemoteFirebaseWrite(userId, updatedAt, localChangeSyncedAt);
-
-  return updatedAt;
+  return {
+    reason,
+    schemaVersion: FIREBASE_SCHEMA_VERSION,
+    // Only todo mutations advance this counter. Notification-only writes can
+    // update the shared sync document without forcing every device to pull todos.
+    ...(touchesTodos ? { todoRevision: increment(1) } : {}),
+    updatedAt,
+    updatedAtIso: new Date(updatedAt).toISOString(),
+  };
 };
 
 export const setFirebaseRemoteWritesEnabled = (enabled: boolean) => {
@@ -278,21 +298,6 @@ const normalizeTodosSnapshot = (data: DocumentData | undefined) => {
     .filter((todo) => !isDevTestTodo(todo));
 };
 
-const writeTodosSnapshotForUser = async (
-  database: Firestore,
-  userId: string,
-  todos: Todo[],
-) => {
-  await setDoc(
-    todosSnapshotDocRef(database, userId),
-    {
-      schemaVersion: FIREBASE_SCHEMA_VERSION,
-      todos: toTodoSnapshotMap(todos),
-    },
-    { merge: false },
-  );
-};
-
 const writeFirebaseAppDataSnapshotForUser = async (
   userId: string,
   snapshot: FirebaseAppDataSnapshot,
@@ -300,17 +305,37 @@ const writeFirebaseAppDataSnapshotForUser = async (
   localChangeSyncedAt = 0,
 ) => {
   const database = getLocalTodoFirestore();
+  const normalizedEntries = normalizeNotificationLogEntries(snapshot.notificationLogEntries);
+  const updatedAt = Date.now();
+  const batch = writeBatch(database);
 
-  await writeTodosSnapshotForUser(database, userId, sanitizeFirebaseTodos(snapshot.todos));
-  await setDoc(
+  batch.set(
+    todosSnapshotDocRef(database, userId),
+    {
+      schemaVersion: FIREBASE_SCHEMA_VERSION,
+      todos: toTodoSnapshotMap(sanitizeFirebaseTodos(snapshot.todos)),
+    },
+    { merge: false },
+  );
+  batch.set(
     notificationLogDocRef(database, userId),
     {
-      entries: toFirestoreJson(normalizeNotificationLogEntries(snapshot.notificationLogEntries)),
+      entries: toFirestoreJson(normalizedEntries),
       schemaVersion: FIREBASE_SCHEMA_VERSION,
     },
     { merge: false },
   );
-  return touchRemoteMeta(database, userId, reason, localChangeSyncedAt);
+  batch.set(
+    syncMetaDocRef(database, userId),
+    buildSyncMetaPayload(reason, updatedAt),
+    { merge: true },
+  );
+
+  await batch.commit();
+  lastKnownNotificationLogSignature = notificationLogSignature(normalizedEntries);
+  await markRemoteFirebaseWrite(userId, updatedAt, localChangeSyncedAt);
+
+  return updatedAt;
 };
 
 const normalizeRemoteMeta = (data: DocumentData | undefined): FirebaseRemoteMeta | null => {
@@ -383,6 +408,7 @@ const loadFirebaseAppDataForUser = async (
 
 const loadFirebaseTodosForUser = async (
   userId: string,
+  knownMeta?: FirebaseRemoteMeta | null,
 ): Promise<{
   meta: FirebaseRemoteMeta | null;
   todos: Todo[];
@@ -393,7 +419,7 @@ const loadFirebaseTodosForUser = async (
     syncMetaSnapshot,
   ] = await Promise.all([
     getDoc(todosSnapshotDocRef(database, userId)),
-    getDoc(syncMetaDocRef(database, userId)),
+    knownMeta ? Promise.resolve(null) : getDoc(syncMetaDocRef(database, userId)),
   ]);
   const compactTodos = compactTodosSnapshot.exists()
     ? normalizeTodosSnapshot(compactTodosSnapshot.data())
@@ -407,7 +433,7 @@ const loadFirebaseTodosForUser = async (
     .filter((todo) => !isDevTestTodo(todo)) ?? [];
 
   return {
-    meta: normalizeRemoteMeta(syncMetaSnapshot.data()),
+    meta: knownMeta ?? normalizeRemoteMeta(syncMetaSnapshot?.data()),
     todos: sortTodos(todos),
   };
 };
@@ -452,17 +478,24 @@ const mergeAppDataSnapshots = (
   };
 };
 
-const mergeTodosSnapshotFields = async (
+const commitTodoUpsertsBatch = async (
   database: Firestore,
   userId: string,
-  todos: Record<string, unknown>,
-  todoFieldPaths: FieldPath[],
+  upserts: Array<[string, Todo]>,
+  reason: string,
+  updatedAt: number,
 ) => {
-  await setDoc(
+  const todosMap = Object.fromEntries(
+    upserts.map(([todoId, todo]) => [todoDocumentId(todoId), toFirestoreJson(cloneTodo(todo))]),
+  );
+  const todoFieldPaths = Object.keys(todosMap).map((todoKey) => new FieldPath('todos', todoKey));
+  const batch = writeBatch(database);
+
+  batch.set(
     todosSnapshotDocRef(database, userId),
     {
       schemaVersion: FIREBASE_SCHEMA_VERSION,
-      todos,
+      todos: todosMap,
     },
     {
       mergeFields: [
@@ -471,6 +504,158 @@ const mergeTodosSnapshotFields = async (
       ],
     },
   );
+  batch.set(
+    syncMetaDocRef(database, userId),
+    buildSyncMetaPayload(reason, updatedAt),
+    { merge: true },
+  );
+
+  await batch.commit();
+};
+
+const flushPendingTodoMutations = () => {
+  if (pendingTodoFlushTimer) {
+    clearTimeout(pendingTodoFlushTimer);
+    pendingTodoFlushTimer = null;
+  }
+
+  if (pendingTodoMutations.size === 0) {
+    const resolvers = pendingTodoFlushResolvers;
+    pendingTodoFlushResolvers = [];
+    resolvers.forEach((resolve) => resolve());
+    return firebaseWriteQueue;
+  }
+
+  const mutationsSnapshot = Array.from(pendingTodoMutations.entries());
+  const localChangePromise = pendingTodoLocalChangePromise;
+  const resolvers = pendingTodoFlushResolvers;
+  pendingTodoMutations = new Map();
+  pendingTodoLocalChangePromise = null;
+  pendingTodoFlushResolvers = [];
+
+  firebaseWriteQueue = firebaseWriteQueue
+    .then(async () => {
+      const syncMeta = localChangePromise
+        ? await localChangePromise
+        : { lastLocalChangeAt: 0 };
+
+      await runFirebaseWriteUntilSynced(async () => {
+        const userId = await getLocalTodoFirebaseDataUserId();
+        const database = getLocalTodoFirestore();
+        const reason = getCoalescedBatchReason(mutationsSnapshot.map(([, mutation]) => mutation));
+        const updatedAt = Date.now();
+        const hasNonUpsert = mutationsSnapshot.some(([, mutation]) => mutation.kind !== 'upsert');
+
+        if (!hasNonUpsert) {
+          const upserts = mutationsSnapshot.map(([todoId, mutation]) => (
+            [todoId, (mutation as Extract<PendingTodoMutation, { kind: 'upsert' }>).todo] as [string, Todo]
+          ));
+          await commitTodoUpsertsBatch(database, userId, upserts, reason, updatedAt);
+          await markRemoteFirebaseWrite(userId, updatedAt, syncMeta.lastLocalChangeAt);
+          return;
+        }
+
+        const updateArgs: Array<string | FieldPath | unknown> = [];
+        mutationsSnapshot.forEach(([todoId, mutation]) => {
+          const todoKey = todoDocumentId(todoId);
+          if (mutation.kind === 'upsert') {
+            updateArgs.push(
+              new FieldPath('todos', todoKey),
+              toFirestoreJson(cloneTodo(mutation.todo)),
+            );
+          } else if (mutation.kind === 'delete') {
+            updateArgs.push(
+              new FieldPath('todos', todoKey),
+              deleteField(),
+            );
+          } else {
+            if (mutation.done !== undefined) {
+              updateArgs.push(
+                new FieldPath('todos', todoKey, 'done'),
+                mutation.done,
+              );
+            }
+            if (mutation.filters !== undefined) {
+              updateArgs.push(
+                new FieldPath('todos', todoKey, 'filters'),
+                toFirestoreJson(mutation.filters),
+              );
+            }
+            updateArgs.push(
+              new FieldPath('todos', todoKey, 'updatedAt'),
+              mutation.updatedAt,
+            );
+          }
+        });
+        updateArgs.push('schemaVersion', FIREBASE_SCHEMA_VERSION);
+
+        const [firstField, firstValue, ...restArgs] = updateArgs;
+        const batch = writeBatch(database);
+        batch.update(
+          todosSnapshotDocRef(database, userId),
+          firstField as string | FieldPath,
+          firstValue,
+          ...restArgs,
+        );
+        batch.set(
+          syncMetaDocRef(database, userId),
+          buildSyncMetaPayload(reason, updatedAt),
+          { merge: true },
+        );
+
+        try {
+          await batch.commit();
+        } catch (error) {
+          if (!isFirebaseNotFoundError(error)) {
+            throw error;
+          }
+
+          const fallbackUpserts = mutationsSnapshot
+            .filter((entry): entry is [string, Extract<PendingTodoMutation, { kind: 'upsert' }>] => (
+              entry[1].kind === 'upsert'
+            ))
+            .map(([todoId, mutation]) => [todoId, mutation.todo] as [string, Todo]);
+
+          if (fallbackUpserts.length > 0) {
+            await commitTodoUpsertsBatch(database, userId, fallbackUpserts, reason, updatedAt);
+          }
+        }
+
+        await markRemoteFirebaseWrite(userId, updatedAt, syncMeta.lastLocalChangeAt);
+      });
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      resolvers.forEach((resolve) => resolve());
+    });
+
+  return firebaseWriteQueue;
+};
+
+const queueCoalescedTodoMutations = (entries: Array<[string, PendingTodoMutation]>) => {
+  if (!firebaseWritesEnabled || !isFirebaseConfigured() || entries.length === 0) {
+    return Promise.resolve();
+  }
+
+  pendingTodoLocalChangePromise = markLocalFirebaseChange();
+  entries.forEach(([todoId, mutation]) => {
+    pendingTodoMutations.set(
+      todoId,
+      mergePendingTodoMutation(pendingTodoMutations.get(todoId), mutation),
+    );
+  });
+
+  const donePromise = new Promise<void>((resolve) => {
+    pendingTodoFlushResolvers.push(resolve);
+  });
+
+  if (!pendingTodoFlushTimer) {
+    pendingTodoFlushTimer = setTimeout(() => {
+      void flushPendingTodoMutations();
+    }, FIREBASE_TODO_WRITE_COALESCE_MS);
+  }
+
+  return donePromise;
 };
 
 export const queueFirebaseTodoUpsert = (todo: Todo) => {
@@ -478,38 +663,20 @@ export const queueFirebaseTodoUpsert = (todo: Todo) => {
     return Promise.resolve();
   }
 
-  return enqueueFirebaseWrite(async (localChangeAt) => {
-    const userId = await getLocalTodoFirebaseDataUserId();
-    const database = getLocalTodoFirestore();
-    const todoKey = todoDocumentId(todo.id);
-
-    await updateDoc(
-      todosSnapshotDocRef(database, userId),
-      new FieldPath('todos', todoKey),
-      toFirestoreJson(cloneTodo(todo)),
-      'schemaVersion',
-      FIREBASE_SCHEMA_VERSION,
-    );
-    await touchRemoteMeta(database, userId, 'todo-upsert', localChangeAt);
-  });
+  return queueCoalescedTodoMutations([
+    [todo.id, { kind: 'upsert', reason: 'todo-upsert', todo: cloneTodo(todo) }],
+  ]);
 };
 
-export const queueFirebaseTodoDelete = (id: string) => (
-  enqueueFirebaseWrite(async (localChangeAt) => {
-    const userId = await getLocalTodoFirebaseDataUserId();
-    const database = getLocalTodoFirestore();
-    const todoKey = todoDocumentId(id);
+export const queueFirebaseTodoDelete = (id: string) => {
+  if (id.startsWith('dev-test-')) {
+    return Promise.resolve();
+  }
 
-    await updateDoc(
-      todosSnapshotDocRef(database, userId),
-      new FieldPath('todos', todoKey),
-      deleteField(),
-      'schemaVersion',
-      FIREBASE_SCHEMA_VERSION,
-    );
-    await touchRemoteMeta(database, userId, 'todo-delete', localChangeAt);
-  })
-);
+  return queueCoalescedTodoMutations([
+    [id, { kind: 'delete', reason: 'todo-delete' }],
+  ]);
+};
 
 export const queueFirebaseTodoDoneUpdate = (
   id: string,
@@ -520,22 +687,9 @@ export const queueFirebaseTodoDoneUpdate = (
     return Promise.resolve();
   }
 
-  return enqueueFirebaseWrite(async (localChangeAt) => {
-    const userId = await getLocalTodoFirebaseDataUserId();
-    const database = getLocalTodoFirestore();
-    const todoKey = todoDocumentId(id);
-
-    await updateDoc(
-      todosSnapshotDocRef(database, userId),
-      new FieldPath('todos', todoKey, 'done'),
-      done,
-      new FieldPath('todos', todoKey, 'updatedAt'),
-      updatedAt,
-      'schemaVersion',
-      FIREBASE_SCHEMA_VERSION,
-    );
-    await touchRemoteMeta(database, userId, 'todo-done', localChangeAt);
-  });
+  return queueCoalescedTodoMutations([
+    [id, { done, kind: 'patch', reason: 'todo-done', updatedAt }],
+  ]);
 };
 
 export const queueFirebaseTodoFiltersUpdate = (
@@ -547,22 +701,9 @@ export const queueFirebaseTodoFiltersUpdate = (
     return Promise.resolve();
   }
 
-  return enqueueFirebaseWrite(async (localChangeAt) => {
-    const userId = await getLocalTodoFirebaseDataUserId();
-    const database = getLocalTodoFirestore();
-    const todoKey = todoDocumentId(id);
-
-    await updateDoc(
-      todosSnapshotDocRef(database, userId),
-      new FieldPath('todos', todoKey, 'filters'),
-      toFirestoreJson(filters),
-      new FieldPath('todos', todoKey, 'updatedAt'),
-      updatedAt,
-      'schemaVersion',
-      FIREBASE_SCHEMA_VERSION,
-    );
-    await touchRemoteMeta(database, userId, 'todo-filters', localChangeAt);
-  });
+  return queueCoalescedTodoMutations([
+    [id, { filters, kind: 'patch', reason: 'todo-filters', updatedAt }],
+  ]);
 };
 
 export const queueFirebaseTodosUpsertMany = (todos: Todo[]) => {
@@ -572,30 +713,56 @@ export const queueFirebaseTodosUpsertMany = (todos: Todo[]) => {
     return Promise.resolve();
   }
 
-  return enqueueFirebaseWrite(async (localChangeAt) => {
-    const userId = await getLocalTodoFirebaseDataUserId();
-    const database = getLocalTodoFirestore();
-    const todos = toTodoSnapshotMap(sanitizedTodos);
-
-    await mergeTodosSnapshotFields(
-      database,
-      userId,
-      todos,
-      Object.keys(todos).map((todoKey) => new FieldPath('todos', todoKey)),
-    );
-    await touchRemoteMeta(database, userId, 'todos-upsert-many', localChangeAt);
-  });
+  return queueCoalescedTodoMutations(
+    sanitizedTodos.map((todo) => [
+      todo.id,
+      { kind: 'upsert', reason: 'todos-upsert-many', todo: cloneTodo(todo) },
+    ]),
+  );
 };
 
-export const queueFirebaseTodosReplaceAll = (todos: Todo[]) => (
-  enqueueFirebaseWrite(async (localChangeAt) => {
+export const queueFirebaseTodosReplaceAll = (todos: Todo[]) => {
+  if (pendingTodoFlushTimer) {
+    clearTimeout(pendingTodoFlushTimer);
+    pendingTodoFlushTimer = null;
+  }
+  pendingTodoMutations = new Map();
+  pendingTodoLocalChangePromise = null;
+  const supersededResolvers = pendingTodoFlushResolvers;
+  pendingTodoFlushResolvers = [];
+
+  const result = enqueueFirebaseWrite(async (localChangeAt) => {
     const userId = await getLocalTodoFirebaseDataUserId();
     const database = getLocalTodoFirestore();
+    const updatedAt = Date.now();
+    const batch = writeBatch(database);
 
-    await writeTodosSnapshotForUser(database, userId, sanitizeFirebaseTodos(todos));
-    await touchRemoteMeta(database, userId, 'todos-replace-all', localChangeAt);
-  })
-);
+    batch.set(
+      todosSnapshotDocRef(database, userId),
+      {
+        schemaVersion: FIREBASE_SCHEMA_VERSION,
+        todos: toTodoSnapshotMap(sanitizeFirebaseTodos(todos)),
+      },
+      { merge: false },
+    );
+    batch.set(
+      syncMetaDocRef(database, userId),
+      buildSyncMetaPayload('todos-replace-all', updatedAt),
+      { merge: true },
+    );
+
+    await batch.commit();
+    await markRemoteFirebaseWrite(userId, updatedAt, localChangeAt);
+  });
+
+  if (supersededResolvers.length > 0) {
+    void result.finally(() => {
+      supersededResolvers.forEach((resolve) => resolve());
+    });
+  }
+
+  return result;
+};
 
 export const queueFirebaseSettingsSave = (settings: AppSettings) => (
   enqueueFirebaseBackupWrite(async () => {
@@ -639,22 +806,108 @@ export const loadFirebaseSettingsFromBackend = async (): Promise<FirebaseSetting
   };
 };
 
-export const queueFirebaseNotificationLogSave = (entries: NotificationLogEntry[]) => (
-  enqueueFirebaseWrite(async (localChangeAt) => {
-    const userId = await getLocalTodoFirebaseDataUserId();
-    const database = getLocalTodoFirestore();
+const flushPendingNotificationLogSave = () => {
+  if (pendingNotificationLogFlushTimer) {
+    clearTimeout(pendingNotificationLogFlushTimer);
+    pendingNotificationLogFlushTimer = null;
+  }
 
-    await setDoc(
-      notificationLogDocRef(database, userId),
-      {
-        entries: toFirestoreJson(normalizeNotificationLogEntries(entries)),
-        schemaVersion: FIREBASE_SCHEMA_VERSION,
-      },
-      { merge: false },
-    );
-    await touchRemoteMeta(database, userId, 'notification-log-save', localChangeAt);
-  })
-);
+  const entriesToWrite = pendingNotificationLogEntries;
+  const signatureToWrite = pendingNotificationLogSignature;
+  const localChangePromise = pendingNotificationLogLocalChangePromise;
+  const resolvers = pendingNotificationLogFlushResolvers;
+  pendingNotificationLogEntries = null;
+  pendingNotificationLogSignature = null;
+  pendingNotificationLogLocalChangePromise = null;
+  pendingNotificationLogFlushResolvers = [];
+
+  if (!entriesToWrite || !signatureToWrite || signatureToWrite === lastKnownNotificationLogSignature) {
+    resolvers.forEach((resolve) => resolve());
+    return firebaseWriteQueue;
+  }
+
+  firebaseWriteQueue = firebaseWriteQueue
+    .then(async () => {
+      const syncMeta = localChangePromise
+        ? await localChangePromise
+        : { lastLocalChangeAt: 0 };
+
+      await runFirebaseWriteUntilSynced(async () => {
+        const userId = await getLocalTodoFirebaseDataUserId();
+        const database = getLocalTodoFirestore();
+        const updatedAt = Date.now();
+        const batch = writeBatch(database);
+
+        batch.set(
+          notificationLogDocRef(database, userId),
+          {
+            entries: toFirestoreJson(entriesToWrite),
+            schemaVersion: FIREBASE_SCHEMA_VERSION,
+          },
+          { merge: false },
+        );
+        batch.set(
+          syncMetaDocRef(database, userId),
+          buildSyncMetaPayload('notification-log-save', updatedAt),
+          { merge: true },
+        );
+
+        await batch.commit();
+        lastKnownNotificationLogSignature = signatureToWrite;
+        await markRemoteFirebaseWrite(userId, updatedAt, syncMeta.lastLocalChangeAt);
+      });
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      resolvers.forEach((resolve) => resolve());
+    });
+
+  return firebaseWriteQueue;
+};
+
+export const queueFirebaseNotificationLogSave = (entries: NotificationLogEntry[]) => {
+  if (!firebaseWritesEnabled || !isFirebaseConfigured()) {
+    return Promise.resolve();
+  }
+
+  const normalized = normalizeNotificationLogEntries(entries);
+  const signature = notificationLogSignature(normalized);
+
+  if (
+    signature === lastKnownNotificationLogSignature &&
+    pendingNotificationLogSignature === null
+  ) {
+    return Promise.resolve();
+  }
+
+  if (signature === pendingNotificationLogSignature) {
+    return new Promise<void>((resolve) => {
+      pendingNotificationLogFlushResolvers.push(resolve);
+    });
+  }
+
+  pendingNotificationLogEntries = normalized;
+  pendingNotificationLogSignature = signature;
+  pendingNotificationLogLocalChangePromise = markLocalFirebaseChange();
+
+  const donePromise = new Promise<void>((resolve) => {
+    pendingNotificationLogFlushResolvers.push(resolve);
+  });
+
+  if (!pendingNotificationLogFlushTimer) {
+    pendingNotificationLogFlushTimer = setTimeout(() => {
+      void flushPendingNotificationLogSave();
+    }, FIREBASE_NOTIFICATION_LOG_COALESCE_MS);
+  }
+
+  return donePromise;
+};
+
+export const flushPendingFirebaseWrites = () => {
+  void flushPendingTodoMutations();
+  void flushPendingNotificationLogSave();
+  return firebaseWriteQueue;
+};
 
 export const syncFirebaseAppDataFromLocalSnapshot = async (
   localSnapshot: FirebaseAppDataSnapshot,
@@ -703,6 +956,9 @@ export const syncFirebaseAppDataFromLocalSnapshot = async (
   );
 
   if (remoteUnchanged) {
+    lastKnownNotificationLogSignature = notificationLogSignature(
+      normalizeNotificationLogEntries(localSnapshot.notificationLogEntries),
+    );
     await markRemoteFirebaseRead(userId, remoteUpdatedAt);
     return {
       firebaseUserId: userId,
@@ -806,6 +1062,9 @@ export const syncFirebaseAppDataFromLocalSnapshot = async (
     };
   }
 
+  lastKnownNotificationLogSignature = notificationLogSignature(
+    remote.snapshot.notificationLogEntries,
+  );
   await markRemoteFirebaseRead(userId, loadedRemoteUpdatedAt);
 
   return {
@@ -816,7 +1075,9 @@ export const syncFirebaseAppDataFromLocalSnapshot = async (
   };
 };
 
-export const loadFirebaseTodosFromBackend = async (): Promise<FirebaseTodosPullResult> => {
+export const loadFirebaseTodosFromBackend = async (
+  knownMeta?: FirebaseRemoteMeta | null,
+): Promise<FirebaseTodosPullResult> => {
   if (!isFirebaseConfigured()) {
     return { status: 'skipped' };
   }
@@ -831,7 +1092,7 @@ export const loadFirebaseTodosFromBackend = async (): Promise<FirebaseTodosPullR
     return { reason: 'local-pending', status: 'skipped' };
   }
 
-  const remote = await loadFirebaseTodosForUser(userId);
+  const remote = await loadFirebaseTodosForUser(userId, knownMeta);
   const remoteUpdatedAt = remote.meta?.updatedAt ?? 0;
 
   if (!remote.meta && remote.todos.length === 0) {
@@ -861,39 +1122,60 @@ export const subscribeFirebaseTodoChanges = async (
   const database = getLocalTodoFirestore();
   let active = true;
   let lastObservedKey = '';
-  let pendingRemoteUpdatedAt = 0;
+  let pendingRemoteMeta: FirebaseRemoteMeta | null = null;
   let pullInFlight = false;
+  let consecutivePullFailures = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const locallyAuthoredKeys = new Set<string>();
+
+  const schedulePullRetry = () => {
+    if (!active || retryTimer || consecutivePullFailures >= FIREBASE_MAX_PULL_RETRY_ATTEMPTS) {
+      return;
+    }
+
+    const delay = computeFirebaseRetryDelayMs(
+      consecutivePullFailures,
+      FIREBASE_PULL_RETRY_BASE_DELAY_MS,
+      FIREBASE_PULL_RETRY_MAX_DELAY_MS,
+    );
+    consecutivePullFailures += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      scheduleRemotePull();
+    }, delay);
+  };
 
   // Keep the real-time listener on the tiny sync marker. The compact todo
   // snapshot is read only after another client advances the todo marker.
   const scheduleRemotePull = () => {
-    if (!active || pullInFlight || pendingRemoteUpdatedAt <= 0) {
+    if (!active || pullInFlight || !pendingRemoteMeta) {
       return;
     }
 
     pullInFlight = true;
-    const requestedRemoteUpdatedAt = pendingRemoteUpdatedAt;
-    pendingRemoteUpdatedAt = 0;
+    const requestedRemoteMeta = pendingRemoteMeta;
+    pendingRemoteMeta = null;
 
-    firebaseWriteQueue
-      .then(() => loadFirebaseTodosFromBackend())
+    flushPendingFirebaseWrites()
+      .then(() => loadFirebaseTodosFromBackend(requestedRemoteMeta))
       .then((result) => {
         if (!active) {
           return;
         }
 
         if (result.status === 'loaded-remote') {
+          consecutivePullFailures = 0;
           onChange(result);
           return;
         }
 
         if (result.reason === 'local-pending') {
-          pendingRemoteUpdatedAt = Math.max(
-            pendingRemoteUpdatedAt,
-            requestedRemoteUpdatedAt,
-          );
+          // Avoid spinning in a tight loop if a local write failed permanently;
+          // retry with bounded exponential backoff.
+          if (!pendingRemoteMeta || requestedRemoteMeta.updatedAt > pendingRemoteMeta.updatedAt) {
+            pendingRemoteMeta = requestedRemoteMeta;
+          }
+          schedulePullRetry();
         }
       })
       .catch((error) => {
@@ -901,19 +1183,19 @@ export const subscribeFirebaseTodoChanges = async (
           return;
         }
 
-        pendingRemoteUpdatedAt = Math.max(
-          pendingRemoteUpdatedAt,
-          requestedRemoteUpdatedAt,
-        );
         onError(error);
-        retryTimer = setTimeout(() => {
-          retryTimer = null;
-          scheduleRemotePull();
-        }, FIREBASE_WRITE_RETRY_BASE_DELAY_MS * 5);
+        if (isNonRetryableFirebaseError(error)) {
+          return;
+        }
+
+        if (!pendingRemoteMeta || requestedRemoteMeta.updatedAt > pendingRemoteMeta.updatedAt) {
+          pendingRemoteMeta = requestedRemoteMeta;
+        }
+        schedulePullRetry();
       })
       .finally(() => {
         pullInFlight = false;
-        if (active && pendingRemoteUpdatedAt > 0 && !retryTimer) {
+        if (active && pendingRemoteMeta && !retryTimer && consecutivePullFailures === 0) {
           scheduleRemotePull();
         }
       });
@@ -958,16 +1240,16 @@ export const subscribeFirebaseTodoChanges = async (
       lastObservedKey = remoteKey;
 
       if (
-        remoteMeta.updatedAt === initialRemoteUpdatedAt ||
+        remoteMeta.updatedAt <= initialRemoteUpdatedAt ||
         !firebaseReasonTouchesTodos(remoteMeta.reason)
       ) {
         return;
       }
 
-      pendingRemoteUpdatedAt = Math.max(
-        pendingRemoteUpdatedAt,
-        remoteMeta.updatedAt,
-      );
+      consecutivePullFailures = 0;
+      if (!pendingRemoteMeta || remoteMeta.updatedAt >= pendingRemoteMeta.updatedAt) {
+        pendingRemoteMeta = remoteMeta;
+      }
       scheduleRemotePull();
     },
     onError,
@@ -982,4 +1264,4 @@ export const subscribeFirebaseTodoChanges = async (
   };
 };
 
-export const waitForPendingFirebaseWrites = () => firebaseWriteQueue;
+export const waitForPendingFirebaseWrites = () => flushPendingFirebaseWrites();

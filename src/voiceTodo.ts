@@ -106,22 +106,3 @@ export function parseOfflineVoiceCommand(
   if (show) throw new Error('I could not match that list. Say its name and try again.');
   return null;
 }
-
-
-export function fitVoiceTitle(previous: string, dictated: string, maxLength: number, hasExtractedDate = false) {
-  const current = previous.trim().replace(/\s+/g, ' ');
-  const incoming = dictated.trim().replace(/\s+/g, ' ');
-  const comparable = (text: string) => text.toLocaleLowerCase('tr').replace(/[\s.,!?;:]+/g, ' ').trim();
-  const currentWithoutDate = hasExtractedDate
-    ? current.replace(/^(?:yarın|bugün|tomorrow|today)(?=$|[\s,.:;-])[\s,.:;-]*/iu, '')
-    : current;
-  const title = current && (comparable(current) === comparable(incoming)
-      || (hasExtractedDate && comparable(currentWithoutDate) === comparable(incoming)))
-    ? incoming
-    : [current, incoming].filter(Boolean).join(' ');
-  if (title.length <= maxLength) return { title, overflow: '' };
-  const prefix = title.slice(0, maxLength);
-  const boundary = prefix.lastIndexOf(' ');
-  const cut = boundary >= Math.floor(maxLength / 2) ? boundary : maxLength;
-  return { title: title.slice(0, cut).trimEnd(), overflow: title.slice(cut).trim() };
-}

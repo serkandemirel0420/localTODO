@@ -20,6 +20,13 @@ class LocalTodoNotificationsService : NotificationsService() {
     )
   }
 
+  override fun onReceive(context: Context, intent: Intent?) {
+    super.onReceive(context, intent)
+    if (intent?.action in SETUP_ACTIONS) {
+      LocalTodoWidgetUpdater.updateAll(context)
+    }
+  }
+
   override fun onReceiveNotification(context: Context, intent: Intent) {
     if (!shouldSuppress(context, intent)) super.onReceiveNotification(context, intent)
   }

@@ -12,10 +12,11 @@ test('uses a smaller encoder window for short clips without cutting off the reco
   assert.equal(getVoiceAudioContext(NaN), 1500);
 });
 
-test('discards taps, overlong holds, and invalid durations before processing', () => {
+test('accepts recordings past the previous cutoff and rejects very short or invalid durations', () => {
   assert.equal(shouldProcessVoiceRecording(0.34), false);
   assert.equal(shouldProcessVoiceRecording(0.35), true);
   assert.equal(shouldProcessVoiceRecording(19.99), true);
-  assert.equal(shouldProcessVoiceRecording(20), false);
+  assert.equal(shouldProcessVoiceRecording(20), true);
+  assert.equal(shouldProcessVoiceRecording(90), true);
   assert.equal(shouldProcessVoiceRecording(Number.NaN), false);
 });

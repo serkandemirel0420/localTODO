@@ -7,6 +7,7 @@ export type VoicePriority = 'High' | 'Medium' | 'Low' | 'None';
 const clearableVoiceFields = ['date', 'lists', 'tags', 'routine', 'reminder', 'repeat', 'notes'] as const;
 
 export type VoiceDraftFields = {
+  title?: string;
   priority?: VoicePriority;
   tags?: string[];
   tagMode?: 'add' | 'remove' | 'replace';
@@ -16,11 +17,38 @@ export type VoiceDraftFields = {
   repeat?: RepeatPreset;
   habit?: HabitInterval;
   notes?: string;
+  notesMode?: 'append' | 'replace';
   pinned?: boolean;
   clear?: Array<(typeof clearableVoiceFields)[number]>;
 };
 
+export type VoiceDraftContext = {
+  title?: string;
+  content?: string;
+  lists?: string[];
+  tags?: string[];
+  date?: string;
+  time?: string;
+  repeat?: RepeatPreset;
+  habit?: HabitInterval;
+  priority?: VoicePriority;
+  pinned?: boolean;
+  lastTranscript?: string;
+};
+
 export type VoiceDateRange = { start: string; end: string };
+export type VoiceSearchSort = 'newest' | 'oldest' | 'date' | 'priority';
+export type VoiceRecentTaskContext = {
+  title: string;
+  lists?: string[];
+  tags?: string[];
+  date?: string;
+  priority?: VoicePriority;
+  pinned?: boolean;
+  habit?: HabitInterval;
+  createdAt: string;
+  updatedAt?: string;
+};
 export type VoiceSource = 'drawer' | 'navigation';
 export type VoiceLanguage = 'auto' | 'tr' | 'en';
 export type OpenAIVoiceConnection = { url: string; token: string };
@@ -107,20 +135,46 @@ export function decodeOpenAIVoiceResult(value: unknown, knownLists: string[], kn
     if ((task.action === 'show_list' || labels.length > 0) && lists.length !== 1) {
       throw new Error(note || 'I could not match that list. Say its name and try again.');
     }
-    const range = task.dateRange;
-    const dateRange = isRecord(range) && typeof range.start === 'string' && typeof range.end === 'string'
+    const parseRange = (range: unknown) => (
+      isRecord(range) && typeof range.start === 'string' && typeof range.end === 'string'
       && parseISODateLabel(range.start) && parseISODateLabel(range.end) && range.start <= range.end
-      ? { start: range.start, end: range.end }
-      : undefined;
-    if (range && !dateRange) throw new Error('I could not match that date range. Try saying the dates again.');
-    if (!query && !lists.length && !priority && !tags.size && !dateRange) {
+        ? { start: range.start, end: range.end }
+        : undefined
+    );
+    const dateRange = parseRange(task.dateRange);
+    if (task.dateRange && !dateRange) throw new Error('I could not match that date range. Try saying the dates again.');
+    const createdRange = parseRange(task.createdRange);
+    if (task.createdRange && !createdRange) throw new Error('I could not match that date range. Try saying the dates again.');
+    const sortBy = (['newest', 'oldest', 'date', 'priority'] as const).find((mode) => mode === task.sortBy);
+    const pinned = task.pinned === true ? true : undefined;
+    const overdueOnly = task.overdueOnly === true ? true : undefined;
+    const noDate = task.noDate === true ? true : undefined;
+    const routinesOnly = task.routinesOnly === true ? true : undefined;
+    const repeatingOnly = task.repeatingOnly === true ? true : undefined;
+    if (!query && !lists.length && !priority && !tags.size && !dateRange && !createdRange
+      && !sortBy && !pinned && !overdueOnly && !noDate && !routinesOnly && !repeatingOnly) {
       throw new Error('Say what you want to search for.');
     }
-    return { action: task.action, query, list: lists[0], highPriority: priority === 'High', ...fields,
-      ...(dateRange && { dateRange }), transcript, note } as const;
+    return {
+      action: task.action,
+      query,
+      list: lists[0],
+      highPriority: priority === 'High',
+      ...fields,
+      ...(dateRange && { dateRange }),
+      ...(createdRange && { createdRange }),
+      ...(sortBy && { sortBy }),
+      ...(pinned && { pinned }),
+      ...(overdueOnly && { overdueOnly }),
+      ...(noDate && { noDate }),
+      ...(routinesOnly && { routinesOnly }),
+      ...(repeatingOnly && { repeatingOnly }),
+      transcript,
+      note,
+    } as const;
   }
   if (task.action === 'clarify') throw new Error(note || 'I could not match that command. Please try again.');
-  if (task.action !== 'create' && task.action !== 'update_draft') {
+  if (task.action !== 'create' && task.action !== 'update_draft' && task.action !== 'copy_draft') {
     throw new Error('No task was recognized. Please try again.');
   }
   const date = typeof task.date === 'string' && parseISODateLabel(task.date) ? task.date : undefined;
@@ -133,6 +187,7 @@ export function decodeOpenAIVoiceResult(value: unknown, knownLists: string[], kn
   const clear = clearableVoiceFields.filter((name) => requestedClear.includes(name));
   const pinned = typeof task.pinned === 'boolean' ? task.pinned : undefined;
   const notesText = typeof task.notes === 'string' ? task.notes.trim() : undefined;
+  const notesMode = task.notesMode === 'append' ? 'append' as const : undefined;
   const notes = note ? [note] : [];
   if (labels.some((label) => !knownLabels.has(label))) notes.push('Review the list selection.');
   if ((task.date && !date) || (task.time && !time) || (task.repeat && !repeat) || (task.habit && !habit)) {
@@ -140,19 +195,21 @@ export function decodeOpenAIVoiceResult(value: unknown, knownLists: string[], kn
   }
   const draftFields = { lists, date, time, repeat, ...fields,
     ...(habit && { habit }), ...(tagMode && { tagMode }), ...(clear.length && { clear }),
-    ...(pinned !== undefined && { pinned }), ...(notesText !== undefined && { notes: notesText }),
+    ...(pinned !== undefined && { pinned }), ...(notesText !== undefined && { notes: notesText, ...(notesMode && { notesMode }) }),
   };
+  const title = typeof task.title === 'string' && task.title.trim() ? task.title.trim() : undefined;
+  if (task.action === 'copy_draft') return { action: 'copy_draft', ...draftFields, transcript, note: notes.join(' ') } as const;
   if (task.action === 'update_draft') {
-    if (!priority && !tags.size && !lists.length && !date && !time && !repeat && !habit &&
+    if (!title && !priority && !tags.size && !lists.length && !date && !time && !repeat && !habit &&
       pinned === undefined && notesText === undefined && !clear.length) {
       throw new Error(notes.join(' ') || 'Say which fields you want to update.');
     }
-    return { action: 'update_draft', ...draftFields, transcript, note: notes.join(' ') } as const;
+    return { action: 'update_draft', ...(title && { title }), ...draftFields, transcript, note: notes.join(' ') } as const;
   }
-  if (typeof task.title !== 'string' || !task.title.trim()) {
+  if (!title) {
     throw new Error('No task was recognized. Please try again.');
   }
-  return { action: 'create', title: task.title.trim(), ...draftFields, transcript, note: notes.join(' ') } as const;
+  return { action: 'create', title, ...draftFields, transcript, note: notes.join(' ') } as const;
 }
 
 export function resolveSpokenReminderDate(
@@ -172,45 +229,70 @@ export function resolveSpokenReminderDate(
 
 export async function fetchOpenAIVoiceTodo(
   connection: OpenAIVoiceConnection,
-  audioPath: string,
+  input: { audioPath: string } | { transcript: string },
   language: VoiceLanguage,
   source: VoiceSource,
   knownLists: string[],
   currentList: string | null,
   knownTags: string[],
-  titleMaxLength: number,
   signal: AbortSignal,
+  target: 'title' | 'content' = 'title',
+  editing = false,
+  draft?: VoiceDraftContext,
+  recentTasks?: VoiceRecentTaskContext[],
 ) {
   const now = new Date();
   const body = new FormData();
-  body.append('audio', { uri: `file://${audioPath}`, name: 'recording.wav', type: 'audio/wav' } as unknown as Blob);
+  if ('audioPath' in input) {
+    body.append('audio', { uri: `file://${input.audioPath}`, name: 'recording.wav', type: 'audio/wav' } as unknown as Blob);
+  } else {
+    body.append('transcript', input.transcript);
+  }
+  const hasDraft = source === 'drawer' && draft && Object.keys(draft).length > 0;
+  const hasRecentTasks = Array.isArray(recentTasks) && recentTasks.length > 0;
   body.append('context', JSON.stringify({
     language,
     source,
+    ...(target === 'content' && { target }),
+    ...(editing && { editing }),
+    ...(hasDraft && { draft }),
+    ...(hasRecentTasks && { recentTasks }),
     lists: knownLists,
     currentList,
     knownTags,
-    titleMaxLength,
     localDate: toISODateString(now),
     localTime: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   }));
 
-  const response = await fetch(connection.url, {
+  const sendRequest = () => fetch(connection.url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${connection.token}` },
     signal,
     body,
   });
-  if (response.status === 401) throw new Error('The relay rejected the access token. Check Voice settings.');
+  let response: Response;
+  try {
+    response = await sendRequest();
+    if (!response.ok && [502, 503, 504].includes(response.status) && !signal.aborted) {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      if (!signal.aborted) response = await sendRequest();
+    }
+  } catch (error) {
+    if (signal.aborted) throw error;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    if (signal.aborted) throw error;
+    response = await sendRequest();
+  }
+  if (response.status === 401) throw new Error('The voice relay rejected the access token. Check Voice input settings.');
   if (!response.ok) {
     const error = await response.json().catch(() => null);
     switch (error?.code) {
-      case 'openai_quota': throw new Error('The OpenAI project has no available API quota. Check API billing and the project budget.');
-      case 'openai_rate_limit': throw new Error('OpenAI is rate limiting requests. Try again shortly.');
-      case 'openai_api_key': throw new Error('OpenAI rejected the API key stored on the relay.');
-      case 'relay_busy': throw new Error('The relay is processing another recording. Try again shortly.');
-      default: throw new Error('The OpenAI voice request failed. Check the relay and try again.');
+      case 'openai_quota': throw new Error('Voice AI quota is exhausted. Check API billing and project budget.');
+      case 'openai_rate_limit': throw new Error('Voice AI is rate limiting requests. Try again shortly.');
+      case 'openai_api_key': throw new Error('The voice relay API key was rejected.');
+      case 'relay_busy': throw new Error('The voice relay is busy. Try again in a moment.');
+      default: throw new Error('Voice processing failed. Please try again.');
     }
   }
   return decodeOpenAIVoiceResult(await response.json(), knownLists, knownTags);

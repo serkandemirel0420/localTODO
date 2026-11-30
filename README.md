@@ -242,10 +242,11 @@ npm ci --prefix server
 npx firebase-tools login
 ```
 
-Replace `PROJECT_ID` below with the Firebase project ID. Enter a fresh OpenAI project key when the CLI prompts for `OPENAI_API_KEY`. Generate a separate access token with `openssl rand -hex 32` and enter it when prompted for `VOICE_RELAY_TOKEN`. Keep a copy of that relay token for the Android app.
+Replace `PROJECT_ID` below with the Firebase project ID. Enter a fresh OpenAI project key when the CLI prompts for `OPENAI_API_KEY`, a Soniox key for `SONIOX_API_KEY` (used for real-time `stt-rt-v6` live transcription, falling back to OpenAI if unavailable), and a separate random access token generated with `openssl rand -hex 32` for `VOICE_RELAY_TOKEN`. Keep a copy of that relay token for the Android app.
 
 ```sh
 npx firebase-tools functions:secrets:set OPENAI_API_KEY --project PROJECT_ID
+npx firebase-tools functions:secrets:set SONIOX_API_KEY --project PROJECT_ID
 npx firebase-tools functions:secrets:set VOICE_RELAY_TOKEN --project PROJECT_ID
 npx firebase-tools deploy --config firebase.voice.json --only functions:voice --project PROJECT_ID
 ```

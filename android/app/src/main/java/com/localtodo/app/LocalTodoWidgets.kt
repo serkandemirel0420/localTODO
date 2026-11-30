@@ -127,7 +127,7 @@ private object LocalTodoWidgetStore {
   }
 }
 
-private object LocalTodoWidgetUpdater {
+internal object LocalTodoWidgetUpdater {
   private const val MAX_TODAY_ROWS = 6
 
   fun updateAll(context: Context) {
@@ -136,6 +136,11 @@ private object LocalTodoWidgetUpdater {
       ComponentName(context, NewItemWidgetProvider::class.java),
     )
     NewItemWidgetProvider.updateWidgets(context, manager, newItemIds)
+
+    val voiceIds = manager.getAppWidgetIds(
+      ComponentName(context, VoiceWidgetProvider::class.java),
+    )
+    VoiceWidgetProvider.updateWidgets(context, manager, voiceIds)
 
     val latestItemIds = manager.getAppWidgetIds(
       ComponentName(context, LatestItemWidgetProvider::class.java),
@@ -163,7 +168,9 @@ private object LocalTodoWidgetUpdater {
 
   fun updateVoiceWidget(context: Context, manager: AppWidgetManager, appWidgetId: Int) {
     val views = RemoteViews(context.packageName, R.layout.widget_voice)
-    views.setOnClickPendingIntent(R.id.widget_voice_root, createAppPendingIntent(context, appWidgetId, "voice"))
+    val pendingIntent = createAppPendingIntent(context, appWidgetId, "voice")
+    views.setOnClickPendingIntent(R.id.widget_voice_root, pendingIntent)
+    views.setOnClickPendingIntent(R.id.widget_voice_icon, pendingIntent)
     manager.updateAppWidget(appWidgetId, views)
   }
 
@@ -217,6 +224,7 @@ private object LocalTodoWidgetUpdater {
 
     val views = RemoteViews(context.packageName, R.layout.widget_today)
     val openTodayIntent = createAppPendingIntent(context, appWidgetId, "today")
+    views.setOnClickPendingIntent(R.id.widget_today_root, openTodayIntent)
     views.setOnClickPendingIntent(R.id.widget_today_header, openTodayIntent)
     views.setOnClickPendingIntent(R.id.widget_today_empty, openTodayIntent)
     views.setTextViewText(
@@ -239,6 +247,7 @@ private object LocalTodoWidgetUpdater {
 
       items.take(rowLimit).forEachIndexed { index, item ->
         val row = RemoteViews(context.packageName, R.layout.widget_today_row)
+        row.setTextViewText(R.id.widget_today_row_bullet, if (item.pinned) "★" else "○")
         row.setTextViewText(R.id.widget_today_row_title, item.title)
         row.setOnClickPendingIntent(
           R.id.widget_today_row_root,
@@ -281,12 +290,18 @@ private object LocalTodoWidgetUpdater {
       }
       .build()
     val intent = Intent(Intent.ACTION_VIEW, uri, context, MainActivity::class.java).apply {
-      addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+      setPackage(context.packageName)
+      addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK or
+          Intent.FLAG_ACTIVITY_CLEAR_TOP or
+          Intent.FLAG_ACTIVITY_SINGLE_TOP,
+      )
     }
 
+    val uniqueRequestCode = route.hashCode() * 31 + requestCode
     return PendingIntent.getActivity(
       context,
-      requestCode,
+      uniqueRequestCode,
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -343,7 +358,22 @@ class NewItemWidgetProvider : AppWidgetProvider() {
 
 class VoiceWidgetProvider : AppWidgetProvider() {
   override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-    ids.forEach { LocalTodoWidgetUpdater.updateVoiceWidget(context, manager, it) }
+    updateWidgets(context, manager, ids)
+  }
+
+  override fun onAppWidgetOptionsChanged(
+    context: Context,
+    appWidgetManager: AppWidgetManager,
+    appWidgetId: Int,
+    newOptions: Bundle,
+  ) {
+    LocalTodoWidgetUpdater.updateVoiceWidget(context, appWidgetManager, appWidgetId)
+  }
+
+  companion object {
+    fun updateWidgets(context: Context, manager: AppWidgetManager, ids: IntArray) {
+      ids.forEach { LocalTodoWidgetUpdater.updateVoiceWidget(context, manager, it) }
+    }
   }
 }
 

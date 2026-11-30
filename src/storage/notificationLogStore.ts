@@ -76,12 +76,20 @@ export const normalizeNotificationLogEntries = (
     .slice(0, NOTIFICATION_LOG_LIMIT);
 };
 
-const saveNotificationLogEntries = async (entries: NotificationLogEntry[]) => {
+const saveNotificationLogEntries = async (
+  entries: NotificationLogEntry[],
+  current?: NotificationLogEntry[],
+) => {
   const normalized = normalizeNotificationLogEntries(entries);
+  const serialized = JSON.stringify(normalized);
+
+  if (current && JSON.stringify(current) === serialized) {
+    return current;
+  }
 
   await AsyncStorage.setItem(
     STORAGE_KEY,
-    JSON.stringify(normalized),
+    serialized,
   );
 
   return normalized;
@@ -100,7 +108,7 @@ export const notificationLogStore = {
   append(entry: NotificationLogEntry) {
     return enqueueNotificationLogMutation(async () => {
       const current = await loadNotificationLogEntries();
-      return saveNotificationLogEntries([entry, ...current]);
+      return saveNotificationLogEntries([entry, ...current], current);
     });
   },
 
@@ -109,6 +117,7 @@ export const notificationLogStore = {
       const current = await loadNotificationLogEntries();
       return saveNotificationLogEntries(
         current.filter((entry) => entry.id !== id),
+        current,
       );
     });
   },
@@ -121,6 +130,7 @@ export const notificationLogStore = {
       const current = await loadNotificationLogEntries();
       return saveNotificationLogEntries(
         current.filter((entry) => !idsToDelete.has(entry.id)),
+        current,
       );
     });
   },
@@ -128,7 +138,7 @@ export const notificationLogStore = {
   merge(entries: NotificationLogEntry[]) {
     return enqueueNotificationLogMutation(async () => {
       const current = await loadNotificationLogEntries();
-      return saveNotificationLogEntries([...entries, ...current]);
+      return saveNotificationLogEntries([...entries, ...current], current);
     });
   },
 

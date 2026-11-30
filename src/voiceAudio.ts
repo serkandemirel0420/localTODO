@@ -4,8 +4,6 @@ export function getVoiceAudioContext(durationSeconds: number): number {
   return Math.min(1500, Math.max(512, Math.ceil((durationSeconds + 3) * 50 / 256) * 256));
 }
 
-export const VOICE_HOLD_LIMIT_SECONDS = 20;
-
 export const shouldProcessVoiceRecording = (durationSeconds: number): boolean => (
-  Number.isFinite(durationSeconds) && durationSeconds >= 0.35 && durationSeconds < VOICE_HOLD_LIMIT_SECONDS
+  Number.isFinite(durationSeconds) && durationSeconds >= 0.35
 );

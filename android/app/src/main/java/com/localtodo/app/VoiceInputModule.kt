@@ -3,6 +3,9 @@ package com.localtodo.app
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.util.Base64
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -12,7 +15,7 @@ import java.io.RandomAccessFile
 import java.net.URL
 import java.security.MessageDigest
 
-/** Records a short 16 kHz PCM WAV in app-private cache for transcription. */
+/** Records PCM to a private WAV and optionally emits chunks for live transcription. */
 class VoiceInputModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
   @Volatile private var recording = false
   private var worker: Thread? = null
@@ -60,38 +63,91 @@ class VoiceInputModule(private val context: ReactApplicationContext) : ReactCont
     }.start()
   }
 
-  @ReactMethod @Synchronized fun start(promise: Promise) {
-    if (worker != null) { promise.reject("busy", "Recording is already active."); return }
-    try {
-      val size = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-      require(size > 0) { "Microphone is unavailable." }
-      val audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size * 2)
-      if (audio.state != AudioRecord.STATE_INITIALIZED) { audio.release(); throw IllegalStateException("Microphone is unavailable.") }
-      val file = File.createTempFile("voice-todo-", ".wav", context.cacheDir)
-      output = file; failure = null; recording = true
-      audio.startRecording()
-      worker = Thread {
-        try {
-          RandomAccessFile(file, "rw").use { wav ->
-            wav.setLength(0); wav.write(ByteArray(44))
-            val buffer = ByteArray(size)
-            var bytes = 0
-            while (recording && bytes < 16000 * 2 * 20) {
-              val read = audio.read(buffer, 0, buffer.size)
-              if (read < 0) throw IllegalStateException("Microphone recording failed ($read).")
-              if (read > 0) { wav.write(buffer, 0, read); bytes += read }
+  @ReactMethod fun start(promise: Promise) = startRecording(null, promise)
+
+  @ReactMethod fun startStreaming(streamId: String, promise: Promise) = startRecording(streamId, promise)
+
+  private fun startRecording(streamId: String?, promise: Promise) {
+    val cancellingWorker = synchronized(this) {
+      val current = worker
+      if (current != null && recording) {
+        promise.reject("busy", "Recording is already active.")
+        return
+      }
+      current
+    }
+    if (cancellingWorker != null) {
+      try { cancellingWorker.join(400) } catch (_: InterruptedException) {}
+    }
+    synchronized(this) {
+      if (worker != null) { promise.reject("busy", "Recording is already active."); return }
+      try {
+        val sampleRate = if (streamId == null) 16000 else 24000
+        val size = AudioRecord.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        require(size > 0) { "Microphone is unavailable." }
+        val recordBufferSize = maxOf(size * 2, sampleRate / 2)
+        val audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sampleRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, recordBufferSize)
+        if (audio.state != AudioRecord.STATE_INITIALIZED) { audio.release(); throw IllegalStateException("Microphone is unavailable.") }
+        val file = File.createTempFile("voice-todo-", ".wav", context.cacheDir)
+        output = file; failure = null; recording = true
+        audio.startRecording()
+        worker = Thread {
+          try {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO)
+            RandomAccessFile(file, "rw").use { wav ->
+              wav.setLength(0); wav.write(ByteArray(44))
+              val buffer = ByteArray(sampleRate / 5)
+              var bytes = 0
+              while (recording) {
+                val read = audio.read(buffer, 0, buffer.size)
+                if (read < 0) throw IllegalStateException("Microphone recording failed ($read).")
+                val aligned = read and 1.inv()
+                if (aligned > 0) {
+                  wav.write(buffer, 0, aligned)
+                  bytes += aligned
+                  if (streamId != null && context.hasActiveReactInstance()) {
+                    var sumSquares = 0.0
+                    val sampleCount = aligned / 2
+                    var offset = 0
+                    while (offset < aligned) {
+                      val sample = ((buffer[offset + 1].toInt() shl 8) or (buffer[offset].toInt() and 0xFF)).toShort().toDouble()
+                      sumSquares += sample * sample
+                      offset += 2
+                    }
+                    val rms = kotlin.math.sqrt(sumSquares / sampleCount.coerceAtLeast(1))
+                    val level = (rms / 6500.0).coerceIn(0.0, 1.0)
+                    val chunk = Arguments.createMap().apply {
+                      putString("id", streamId)
+                      putString("audio", Base64.encodeToString(buffer, 0, aligned, Base64.NO_WRAP))
+                      putDouble("level", level)
+                    }
+                    context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                      .emit("LocalTodoVoiceChunk", chunk)
+                  }
+                }
+              }
+              if (streamId != null && bytes > 0 && context.hasActiveReactInstance()) {
+                val tailSilence = ByteArray((sampleRate * 2 * 160) / 1000)
+                val chunk = Arguments.createMap().apply {
+                  putString("id", streamId)
+                  putString("audio", Base64.encodeToString(tailSilence, Base64.NO_WRAP))
+                  putDouble("level", 0.0)
+                }
+                context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                  .emit("LocalTodoVoiceChunk", chunk)
+              }
+              wav.seek(0)
+              fun number(value: Int, count: Int) { repeat(count) { wav.write((value shr (it * 8)) and 255) } }
+              wav.writeBytes("RIFF"); number(36 + bytes, 4); wav.writeBytes("WAVEfmt "); number(16, 4)
+              number(1, 2); number(1, 2); number(sampleRate, 4); number(sampleRate * 2, 4); number(2, 2); number(16, 2)
+              wav.writeBytes("data"); number(bytes, 4)
             }
-            wav.seek(0)
-            fun number(value: Int, count: Int) { repeat(count) { wav.write((value shr (it * 8)) and 255) } }
-            wav.writeBytes("RIFF"); number(36 + bytes, 4); wav.writeBytes("WAVEfmt "); number(16, 4)
-            number(1, 2); number(1, 2); number(16000, 4); number(32000, 4); number(2, 2); number(16, 2)
-            wav.writeBytes("data"); number(bytes, 4)
-          }
-        } catch (e: Exception) { failure = e.message ?: "Microphone recording failed." }
-        finally { recording = false; try { audio.stop() } catch (_: Exception) {}; audio.release() }
-      }.also { it.start() }
-      promise.resolve(null)
-    } catch (e: Exception) { recording = false; worker = null; promise.reject("recording", e.message, e) }
+          } catch (e: Exception) { failure = e.message ?: "Microphone recording failed." }
+          finally { recording = false; try { audio.stop() } catch (_: Exception) {}; audio.release() }
+        }.also { it.start() }
+        promise.resolve(null)
+      } catch (e: Exception) { recording = false; worker = null; promise.reject("recording", e.message, e) }
+    }
   }
 
   @ReactMethod @Synchronized fun stop(promise: Promise) {
@@ -138,7 +194,16 @@ class VoiceInputModule(private val context: ReactApplicationContext) : ReactCont
     if (file.parentFile != context.cacheDir || !file.name.startsWith("voice-todo-") || !file.exists()) {
       promise.reject("recording", "Recording is unavailable."); return
     }
-    promise.resolve(((file.length() - 44).coerceAtLeast(0) / 32000.0))
+    try {
+      val bytesPerSecond = RandomAccessFile(file, "r").use { wav ->
+        wav.seek(28)
+        Integer.reverseBytes(wav.readInt())
+      }
+      require(bytesPerSecond > 0)
+      promise.resolve((file.length() - 44).coerceAtLeast(0) / bytesPerSecond.toDouble())
+    } catch (e: Exception) {
+      promise.reject("recording", "Recording duration is unavailable.", e)
+    }
   }
   @ReactMethod fun deleteRecording(path: String) {
     val file = File(path)

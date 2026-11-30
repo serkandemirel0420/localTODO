@@ -42,9 +42,9 @@
       android:layout_marginTop="1dp"
       android:ellipsize="end"
       android:fontFamily="sans-serif-medium"
-      android:maxLines="1"
+      android:maxLines="2"
       android:text="@string/widget_latest_item_empty"
       android:textColor="@color/widget_text_primary"
-      android:textSize="15sp" />
+      android:textSize="14sp" />
   </LinearLayout>
 </LinearLayout>

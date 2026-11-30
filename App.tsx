@@ -17143,7 +17143,7 @@ function TodoApp() {
     if (!hasChanges) {
       setOpenMenuPresetId(presetId);
       setEditingMenuPresetId(null);
-      setMenuMode('main');
+      setMenuMode((current) => (current !== null ? 'main' : null));
       return;
     }
 
@@ -17197,7 +17197,7 @@ function TodoApp() {
       setOpenMenuPresetId(savedPresetId);
     }
     setEditingMenuPresetId(null);
-    setMenuMode('main');
+    setMenuMode((current) => (current !== null ? 'main' : null));
     triggerSubtleHaptic();
   }, [
     effectiveGroupMode,
@@ -17227,8 +17227,15 @@ function TodoApp() {
       activeFilterCount > 0,
   );
   const canSaveListMenuPreset = Boolean(
-    editingMenuPreset &&
-      (editingMenuPresetHasChanges || filterConfigUndoPending),
+    (editingMenuPreset && (editingMenuPresetHasChanges || filterConfigUndoPending)) ||
+      (openMenuPreset && openMenuPresetHasChanges),
+  );
+  const canSaveOpenMenuPresetInHeader = Boolean(
+    openMenuPreset &&
+      openMenuPresetHasChanges &&
+      !hasTodoEditTargets &&
+      !todoSelectMode &&
+      navTab === null,
   );
   const canUndoListMenuPreset = Boolean(
     filterConfigUndoPending && !hasTodoEditTargets,
@@ -21933,11 +21940,11 @@ function TodoApp() {
             pointerEvents="none"
             style={[
               styles.appHeaderTitle,
-              createFromSettingsCueVisible && headerUndoEntry
+              (createFromSettingsCueVisible || canSaveOpenMenuPresetInHeader) && headerUndoEntry
                 ? styles.appHeaderTitleThreeActions
                 : null,
               (appHeaderTitleLeftAligned || navTab === 'notifications') && styles.appHeaderTitleLeftAligned,
-              appHeaderTitleLeftAligned && createFromSettingsCueVisible && headerUndoEntry
+              appHeaderTitleLeftAligned && (createFromSettingsCueVisible || canSaveOpenMenuPresetInHeader) && headerUndoEntry
                 ? styles.appHeaderTitleLeftAlignedThreeActions
                 : null,
             ]}
@@ -21989,6 +21996,21 @@ function TodoApp() {
                     ]}
                   >
                     <Ionicons color={NAV_ACCENT} name="arrow-undo" size={22} />
+                  </Pressable>
+                ) : null}
+                {canSaveOpenMenuPresetInHeader ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityHint="Saves the modified filters to the open preset"
+                    accessibilityLabel={listMenuPresetSaveLabel}
+                    onPress={saveListMenuPreset}
+                    style={({ pressed }) => [
+                      styles.appHeaderActionButton,
+                      styles.appHeaderUndoButtonActive,
+                      pressed && styles.appHeaderSideButtonPressed,
+                    ]}
+                  >
+                    <Ionicons color={NAV_ACCENT} name="save-outline" size={21} />
                   </Pressable>
                 ) : null}
                 {createFromSettingsCueVisible ? (

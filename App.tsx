@@ -1,5 +1,6 @@
 import {
   fetchOpenAIVoiceTodo,
+  fetchOpenAIVoiceTranscript,
   matchVoiceTask,
   OPENAI_VOICE_CONNECTION_KEY,
   resolveSpokenReminderDate,
@@ -19263,12 +19264,19 @@ function TodoApp() {
   }, [resolveVoiceTags]);
 
   const handleVoiceRecording = useCallback(async (source: VoiceSource, start: boolean, target: 'title' | 'content' = 'title') => {
+    const session = voiceSessionRef.current;
+    const editingTodoId = start && source === 'drawer'
+      ? createDrawerEditingTodoIdRef.current
+      : voiceEditTodoIdRef.current;
+    const isCurrent = () => session === voiceSessionRef.current && (source === 'navigation'
+      || (createDrawerVisibleRef.current && editingTodoId === createDrawerEditingTodoIdRef.current));
     let activeConnection = voiceConnectionRef.current ?? voiceConnection;
     if (start) {
-      if (voiceStatusRef.current !== 'idle' || !voiceConnectionReady) return;
+      if (voiceActionRef.current || voiceStatusRef.current !== 'idle' || !voiceConnectionReady || !isCurrent()) return;
       if (!activeConnection) {
         // Recover from transient Android Keystore cold-start failures on widget launch.
         activeConnection = await loadStoredVoiceConnection(1);
+        if (voiceActionRef.current || voiceStatusRef.current !== 'idle' || !isCurrent()) return;
         if (activeConnection) {
           voiceConnectionRef.current = activeConnection;
           setVoiceConnection(activeConnection);
@@ -19279,15 +19287,10 @@ function TodoApp() {
         return;
       }
       voiceTargetRef.current = target;
-      voiceEditTodoIdRef.current = source === 'drawer' ? createDrawerEditingTodoIdRef.current : null;
-    } else if (voiceStatusRef.current !== 'recording' || voiceSourceRef.current !== source) {
+      voiceEditTodoIdRef.current = source === 'drawer' ? editingTodoId : null;
+    } else if (voiceActionRef.current || voiceStatusRef.current !== 'recording' || voiceSourceRef.current !== source) {
       return;
     }
-    if (voiceActionRef.current) return;
-    const session = voiceSessionRef.current;
-    const editingTodoId = voiceEditTodoIdRef.current;
-    const isCurrent = () => session === voiceSessionRef.current && (source === 'navigation'
-      || (createDrawerVisibleRef.current && editingTodoId === createDrawerEditingTodoIdRef.current));
     if (!start) {
       voiceActionRef.current = true;
       triggerSubtleHaptic();
@@ -19308,6 +19311,44 @@ function TodoApp() {
           Alert.alert('Voice input', 'The recording was too short. Tap the microphone to start a new recording.');
           return;
         }
+        const requestSignal = () => {
+          const controller = new AbortController();
+          voiceRequestRef.current = controller;
+          timeout = setTimeout(() => controller.abort(), 70_000);
+          return controller.signal;
+        };
+        let transcript;
+        if (activeConnection) {
+          transcript = await liveVoice?.finish();
+        } else {
+          if (!pendingWhisper) throw new Error('The offline speech model was unavailable. Try again.');
+          const context = await pendingWhisper;
+          if (!isCurrent()) return;
+          const { result } = await context.transcribe(audioPath, {
+            language: voiceLanguage, maxThreads: 4, audioCtx: getVoiceAudioContext(seconds),
+          }).promise;
+          transcript = result.trim();
+        }
+        if (!isCurrent()) return;
+
+        if (source === 'drawer' && voiceTarget === 'content') {
+          if (activeConnection && !transcript) {
+            transcript = await fetchOpenAIVoiceTranscript(activeConnection, audioPath, voiceLanguage, requestSignal());
+            if (!isCurrent()) return;
+          }
+          const dictation = transcript?.trim();
+          if (!dictation || !/[\p{L}\p{N}]/u.test(dictation)) {
+            throw new Error('No speech was recognized. Please try again.');
+          }
+          setCreateDraftContent((current) => {
+            if (!current.trim()) return dictation;
+            const separator = current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n';
+            return `${current}${separator}${dictation}`;
+          });
+          triggerSubtleHaptic();
+          return;
+        }
+
         const knownLists = collectListNodeLabels(listMenuTreeRef.current);
         const selectedLists = selectedFiltersRef.current.list;
         const visibleList = (navTab === 'search' && searchMode === 'item' ? searchQuickFilters.list : null)
@@ -19342,9 +19383,6 @@ function TodoApp() {
         }
         let parsed;
         if (activeConnection) {
-          const controller = new AbortController();
-          voiceRequestRef.current = controller;
-          timeout = setTimeout(() => controller.abort(), 70_000);
           const knownTags = normalizeTodoTags([
             ...customTagsRef.current,
             ...todosRef.current.flatMap((todo) => todo.tags),
@@ -19381,23 +19419,13 @@ function TodoApp() {
                 };
               })
             : undefined;
-          const transcript = await liveVoice?.finish();
-          if (!isCurrent()) return;
           if (transcript) setVoiceProcessingTranscript(transcript);
           parsed = await fetchOpenAIVoiceTodo(
-            activeConnection, transcript ? { transcript } : { audioPath }, voiceLanguage, source, knownLists, currentList, knownTags, controller.signal,
-            voiceTarget, Boolean(editingTodoId), draftContext, recentTasks,
+            activeConnection, transcript ? { transcript } : { audioPath }, voiceLanguage, source, knownLists, currentList, knownTags, requestSignal(),
+            'title', Boolean(editingTodoId), draftContext, recentTasks,
           );
         } else {
-          if (!pendingWhisper) throw new Error('The offline speech model was unavailable. Try again.');
-          const context = await pendingWhisper;
-          if (!isCurrent()) return;
-          const { result } = await context.transcribe(audioPath, {
-            language: voiceLanguage, maxThreads: 4, audioCtx: getVoiceAudioContext(seconds),
-          }).promise;
-          if (!isCurrent()) return;
-          const transcript = result.trim();
-          if (!/[\p{L}\p{N}]/u.test(transcript)) throw new Error('No speech was recognized. Please try again.');
+          if (!transcript || !/[\p{L}\p{N}]/u.test(transcript)) throw new Error('No speech was recognized. Please try again.');
           const command = parseOfflineVoiceCommand(transcript, knownLists, currentList, source);
           if (command) {
             parsed = command;
@@ -19610,6 +19638,8 @@ function TodoApp() {
       void handleVoiceRecording(source, true, target);
     }
   };
+
+  const toggleDrawerVoiceRecording = () => toggleVoiceRecording('drawer', createDrawerFocusedField);
 
   const restartVoiceRecordingWithLanguage = useCallback((overrideLanguage?: VoiceLanguage) => {
     const activeSource = voiceSourceRef.current ?? (createDrawerVisibleRef.current ? 'drawer' : 'navigation');
@@ -23375,7 +23405,13 @@ function TodoApp() {
                 accessibilityHint="Tap to start or stop recording."
                 accessibilityState={{ busy: voiceStatus === 'processing' || voiceStatus === 'preparing' }}
                 disabled={!voiceConnectionReady}
-                onPress={() => toggleVoiceRecording('navigation')}
+                onPress={() => {
+                  if (createDrawerVisibleRef.current && createDrawerFocusedField === 'content') {
+                    toggleDrawerVoiceRecording();
+                  } else {
+                    toggleVoiceRecording('navigation');
+                  }
+                }}
                 style={({ pressed }) => [styles.bottomNavItem, pressed && styles.bottomNavItemPressed]}
               >
                 <Ionicons
@@ -25568,10 +25604,7 @@ function TodoApp() {
                           accessibilityHint="Tap to start or stop recording."
                           disabled={!voiceConnectionReady}
                           hitSlop={8}
-                          onPress={() => toggleVoiceRecording(
-                            'drawer',
-                            createDrawerFocusedField === 'content' ? 'content' : 'title',
-                          )}
+                          onPress={toggleDrawerVoiceRecording}
                           style={({ pressed }) => [
                             styles.createDrawerToolbarButton,
                             voiceStatus === 'recording' && styles.createDrawerToolbarButtonActive,

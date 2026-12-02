@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { parseOfflineVoiceCommand } from '../src/voiceTodo.ts';
 import { createVoiceRelay, createVoiceRelayHandler } from '../server/voiceRelay.mjs';
-import { decodeOpenAIVoiceResult, fetchOpenAIVoiceTodo, matchVoiceTask, resolveSpokenReminderDate, validateVoiceConnection } from '../src/openAIVoice.ts';
+import { decodeOpenAIVoiceResult, fetchOpenAIVoiceTodo, fetchOpenAIVoiceTranscript, matchVoiceTask, resolveSpokenReminderDate, validateVoiceConnection } from '../src/openAIVoice.ts';
 
 const token = 'a'.repeat(32);
 const transcript = 'fix toulet leaking musluk list house and grocerie tomorrow at 9am repeat weekly';
@@ -453,6 +453,41 @@ test('plain content dictation appends only when editing an existing task', async
   assert.equal(decoded.notesMode, 'append');
   const newDraft = await sendRecording(server, token, false, drawer, spoken);
   assert.equal(newDraft.body.task.notes, undefined);
+});
+
+test('transcribes content audio without classifying task commands or fields', async () => {
+  const spoken = 'Başlığı değiştir. Tomorrow at nine, add a tag.';
+  const requests = [];
+  const server = createVoiceRelay({
+    apiKey: 'test-key', accessToken: token,
+    fetchOpenAI: async (url) => {
+      requests.push(url);
+      assert.match(url, /\/audio\/transcriptions$/);
+      return Response.json({ text: spoken });
+    },
+  });
+  const drawer = { ...context, source: 'drawer', target: 'content', transcriptOnly: true };
+  for (const editing of [undefined, true]) {
+    const response = await sendRecording(server, token, false, { ...drawer, editing });
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, { transcript: spoken, task: null });
+  }
+  assert.equal(requests.length, 2);
+});
+
+test('reads only the transcript even when an older relay returns a task action', async (t) => {
+  const spoken = 'Bunu sil. The final words stay in Content.';
+  const fetch = t.mock.method(globalThis, 'fetch', async (_url, request) => {
+    const sentContext = JSON.parse(request.body.get('context'));
+    assert.equal(sentContext.transcriptOnly, true);
+    assert.equal(sentContext.target, 'content');
+    assert.equal(sentContext.draft, undefined);
+    return Response.json({ transcript: spoken, task: { action: 'control', command: 'delete_task' } });
+  });
+  assert.equal(await fetchOpenAIVoiceTranscript(
+    { url: 'https://relay.test', token }, '/test/recording.wav', 'auto', new AbortController().signal,
+  ), spoken);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test('decodes a routine copy without requiring a new title or notes', () => {

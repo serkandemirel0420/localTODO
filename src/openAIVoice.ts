@@ -91,13 +91,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function decodeOpenAIVoiceResult(value: unknown, knownLists: string[], knownTags: string[] = []) {
+function decodeVoiceTranscript(value: unknown): string {
   if (!isRecord(value) || typeof value.transcript !== 'string') {
     throw new Error('The voice relay returned an invalid response.');
   }
   const transcript = value.transcript.trim();
   if (!transcript) throw new Error('No speech was recognized. Please try again.');
-  const task = value.task;
+  return transcript;
+}
+
+export function decodeOpenAIVoiceResult(value: unknown, knownLists: string[], knownTags: string[] = []) {
+  const transcript = decodeVoiceTranscript(value);
+  const task = isRecord(value) ? value.task : undefined;
   if (!isRecord(task)) throw new Error('The voice relay returned an invalid response.');
 
   const knownLabels = new Set(knownLists);
@@ -227,20 +232,26 @@ export function resolveSpokenReminderDate(
   return toISODateString(firstAlarm);
 }
 
-export async function fetchOpenAIVoiceTodo(
+type VoiceRelayInput = { audioPath: string } | { transcript: string };
+type VoiceRelayContext = {
+  language: VoiceLanguage;
+  source: VoiceSource;
+  lists: string[];
+  currentList: string | null;
+  knownTags?: string[];
+  target?: 'content';
+  editing?: true;
+  draft?: VoiceDraftContext;
+  recentTasks?: VoiceRecentTaskContext[];
+  transcriptOnly?: true;
+};
+
+async function requestVoiceRelay(
   connection: OpenAIVoiceConnection,
-  input: { audioPath: string } | { transcript: string },
-  language: VoiceLanguage,
-  source: VoiceSource,
-  knownLists: string[],
-  currentList: string | null,
-  knownTags: string[],
+  input: VoiceRelayInput,
+  context: VoiceRelayContext,
   signal: AbortSignal,
-  target: 'title' | 'content' = 'title',
-  editing = false,
-  draft?: VoiceDraftContext,
-  recentTasks?: VoiceRecentTaskContext[],
-) {
+): Promise<unknown> {
   const now = new Date();
   const body = new FormData();
   if ('audioPath' in input) {
@@ -248,18 +259,8 @@ export async function fetchOpenAIVoiceTodo(
   } else {
     body.append('transcript', input.transcript);
   }
-  const hasDraft = source === 'drawer' && draft && Object.keys(draft).length > 0;
-  const hasRecentTasks = Array.isArray(recentTasks) && recentTasks.length > 0;
   body.append('context', JSON.stringify({
-    language,
-    source,
-    ...(target === 'content' && { target }),
-    ...(editing && { editing }),
-    ...(hasDraft && { draft }),
-    ...(hasRecentTasks && { recentTasks }),
-    lists: knownLists,
-    currentList,
-    knownTags,
+    ...context,
     localDate: toISODateString(now),
     localTime: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -295,5 +296,50 @@ export async function fetchOpenAIVoiceTodo(
       default: throw new Error('Voice processing failed. Please try again.');
     }
   }
-  return decodeOpenAIVoiceResult(await response.json(), knownLists, knownTags);
+  return response.json();
+}
+
+export async function fetchOpenAIVoiceTodo(
+  connection: OpenAIVoiceConnection,
+  input: VoiceRelayInput,
+  language: VoiceLanguage,
+  source: VoiceSource,
+  knownLists: string[],
+  currentList: string | null,
+  knownTags: string[],
+  signal: AbortSignal,
+  target: 'title' | 'content' = 'title',
+  editing = false,
+  draft?: VoiceDraftContext,
+  recentTasks?: VoiceRecentTaskContext[],
+) {
+  const result = await requestVoiceRelay(connection, input, {
+    language,
+    source,
+    ...(target === 'content' && { target }),
+    ...(editing && { editing: true }),
+    ...(source === 'drawer' && draft && Object.keys(draft).length > 0 && { draft }),
+    ...(recentTasks?.length && { recentTasks }),
+    lists: knownLists,
+    currentList,
+    knownTags,
+  }, signal);
+  return decodeOpenAIVoiceResult(result, knownLists, knownTags);
+}
+
+export async function fetchOpenAIVoiceTranscript(
+  connection: OpenAIVoiceConnection,
+  audioPath: string,
+  language: VoiceLanguage,
+  signal: AbortSignal,
+) {
+  const result = await requestVoiceRelay(connection, { audioPath }, {
+    language,
+    source: 'drawer',
+    target: 'content',
+    transcriptOnly: true,
+    lists: [],
+    currentList: null,
+  }, signal);
+  return decodeVoiceTranscript(result);
 }

@@ -318,6 +318,7 @@ function parseContext(value) {
   if (!context || !['auto', 'en', 'tr'].includes(context.language)
     || !['drawer', 'navigation'].includes(context.source)
     || (context.target !== undefined && (context.source !== 'drawer' || context.target !== 'content'))
+    || (context.transcriptOnly !== undefined && (context.target !== 'content' || context.transcriptOnly !== true))
     || (context.editing !== undefined && (context.source !== 'drawer' || context.editing !== true))
     || (context.draft !== undefined && context.source !== 'drawer')
     || !Array.isArray(context.lists)
@@ -332,11 +333,12 @@ function parseContext(value) {
   }
   const draft = parseDraftContext(context.draft);
   const recentTasks = parseRecentTasksContext(context.recentTasks);
-  const { language, source, target, editing, lists, currentList, localDate, localTime, timeZone, knownTags } = context;
+  const { language, source, target, transcriptOnly, editing, lists, currentList, localDate, localTime, timeZone, knownTags } = context;
   return {
     language,
     source,
     ...(target && { target }),
+    ...(transcriptOnly && { transcriptOnly }),
     ...(editing && { editing }),
     ...(draft && { draft }),
     ...(recentTasks && { recentTasks }),
@@ -837,7 +839,7 @@ export function createVoiceRelayHandler({
         if (typeof result.text !== 'string') throw new Error('Invalid transcript');
         transcript = result.text.trim();
       }
-      if (!transcript) return send(200, { transcript, task: null });
+      if (!transcript || context.transcriptOnly) return send(200, { transcript, task: null });
 
       const fastSearch = context.target !== 'content' && fastVoiceSearch(transcript, context);
       if (fastSearch) return send(200, { transcript, task: fastSearch });

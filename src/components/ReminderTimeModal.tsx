@@ -18,9 +18,21 @@ import {
   DEFAULT_REMINDER_TIME,
   type ReminderTime,
 } from '../reminders';
+import {
+  APP_FONT_FAMILY,
+  FONT_SEMIBOLD,
+  RADIUS_MD,
+  RADIUS_XL,
+  THEME_ACCENT,
+  THEME_BACKDROP,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_SURFACE_SUBTLE,
+  THEME_TEXT,
+} from '../theme';
 import { InlineTimePicker } from './InlineTimePicker';
 
-const ACCENT = '#4C78FF';
+const ACCENT = THEME_ACCENT;
 
 export type ReminderTimeModalSource = 'create' | 'activeTodo';
 
@@ -105,16 +117,16 @@ function ReminderTimeModalHost({
             <Pressable
               accessibilityRole="button"
               onPress={close}
-              style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.actionButton, styles.actionButtonSecondary, pressed && styles.pressed]}
             >
-              <Text style={styles.actionText}>CANCEL</Text>
+              <Text style={styles.actionTextSecondary}>Cancel</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
               onPress={handleConfirm}
-              style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.actionButton, styles.actionButtonPrimary, pressed && styles.pressed]}
             >
-              <Text style={styles.actionText}>OK</Text>
+              <Text style={styles.actionTextPrimary}>Save</Text>
             </Pressable>
           </View>
         </View>
@@ -129,51 +141,74 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    backgroundColor: THEME_BACKDROP,
   },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 5,
+    alignSelf: 'center',
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_XL,
+    borderWidth: StyleSheet.hairlineWidth,
     elevation: 10,
+    maxWidth: 360,
     overflow: 'hidden',
-    paddingBottom: 8,
-    paddingTop: 18,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 8 },
+    paddingTop: 20,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.14,
-    shadowRadius: 20,
+    shadowRadius: 24,
+    width: '100%',
   },
   title: {
-    color: '#1F1B17',
-    fontSize: 20,
-    fontWeight: '700',
-    paddingBottom: 4,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 19,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+    paddingBottom: 2,
     paddingHorizontal: 20,
   },
   pressed: {
-    backgroundColor: '#F5F2ED',
+    opacity: 0.82,
+    transform: [{ scale: 0.98 }],
   },
   actions: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 4,
-    paddingBottom: 8,
-    paddingHorizontal: 12,
-    paddingTop: 4,
+    gap: 10,
+    paddingBottom: 18,
+    paddingHorizontal: 18,
+    paddingTop: 10,
   },
   actionButton: {
-    borderRadius: 4,
+    alignItems: 'center',
+    borderRadius: RADIUS_MD,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 44,
     paddingHorizontal: 14,
-    paddingVertical: 10,
   },
-  actionText: {
-    color: ACCENT,
-    fontSize: 14,
-    fontWeight: '600',
-    letterSpacing: 0.4,
+  actionButtonSecondary: {
+    backgroundColor: THEME_SURFACE_SUBTLE,
+  },
+  actionButtonPrimary: {
+    backgroundColor: ACCENT,
+  },
+  actionTextSecondary: {
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+  },
+  actionTextPrimary: {
+    color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
 });

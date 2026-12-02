@@ -41,27 +41,35 @@ import {
 } from '../todoOptions';
 import { getEffectiveTodoDateLabels } from '../todoDates';
 import {
+  APP_FONT_FAMILY,
+  FONT_MEDIUM,
+  FONT_REGULAR,
+  RADIUS_LG,
+  THEME_ACCENT,
+  THEME_ACCENT_SOFT,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_DANGER,
+  THEME_DANGER_SOFT,
+  THEME_TEXT,
+  THEME_TEXT_SECONDARY,
+  THEME_TEXT_TERTIARY,
+} from '../theme';
+import {
   type Todo,
 } from '../todos';
 
-const THEME_CARD = '#FFFFFF';
-const THEME_BORDER = '#E5E5EA';
-const THEME_TEXT = '#1C1C1E';
-const THEME_TEXT_SECONDARY = '#8E8E93';
-const THEME_ACCENT = '#4C78FF';
-const THEME_ACCENT_SOFT = '#E8EEFF';
-const THEME_ACCENT_SELECTION_BORDER = 'rgba(76, 120, 255, 0.36)';
-const THEME_MENU_TARGET_BORDER = 'rgba(76, 120, 255, 0.28)';
-const SWIPE_DONE = '#4168E8';
-const SWIPE_DELETE = '#D14A42';
-const SWIPE_MENU = '#EA8D35';
-const FONT_REGULAR = '400';
-const ROW_BORDER_RADIUS = 5;
-const GROUPED_ROW_MIN_HEIGHT = 52;
-const SWIPE_ACTION_BUTTON_WIDTH = 48;
+const THEME_ACCENT_SELECTION_BORDER = 'rgba(59, 110, 246, 0.38)';
+const THEME_MENU_TARGET_BORDER = 'rgba(59, 110, 246, 0.34)';
+const SWIPE_DONE = THEME_ACCENT;
+const SWIPE_DELETE = THEME_DANGER;
+const SWIPE_MENU = '#D97706';
+const ROW_BORDER_RADIUS = RADIUS_LG;
+const GROUPED_ROW_MIN_HEIGHT = 50;
+const SWIPE_ACTION_BUTTON_WIDTH = 44;
 const SWIPE_ACTION_EDGE_PADDING = 10;
-const SWIPE_ACTION_GAP = 6;
-const SWIPE_ACTION_ICON_SIZE = 24;
+const SWIPE_ACTION_GAP = 8;
+const SWIPE_ACTION_ICON_SIZE = 21;
 const LEFT_SWIPE_ACTION_WIDTH =
   (SWIPE_ACTION_BUTTON_WIDTH * 2) + SWIPE_ACTION_GAP + (SWIPE_ACTION_EDGE_PADDING * 2);
 const RIGHT_SWIPE_ACTION_WIDTH = SWIPE_ACTION_BUTTON_WIDTH + (SWIPE_ACTION_EDGE_PADDING * 2);
@@ -1401,7 +1409,7 @@ const styles = StyleSheet.create({
   shell: {
     alignSelf: 'stretch',
     backgroundColor: 'transparent',
-    minHeight: 62,
+    minHeight: 56,
     position: 'relative',
     width: '100%',
   },
@@ -1418,39 +1426,41 @@ const styles = StyleSheet.create({
   },
   selectionFrame: {
     borderColor: THEME_MENU_TARGET_BORDER,
-    borderRadius: 3,
-    borderWidth: 1,
-    bottom: -3,
-    left: -3,
+    borderRadius: ROW_BORDER_RADIUS,
+    borderWidth: 1.5,
+    bottom: 0,
+    left: 0,
     position: 'absolute',
-    right: -3,
-    top: -3,
+    right: 0,
+    top: 0,
     zIndex: 3,
   },
   selectionFrameGrouped: {
-    bottom: 1,
-    left: -7,
-    right: -7,
-    top: 1,
+    borderRadius: 10,
+    bottom: 2,
+    left: -6,
+    right: -6,
+    top: 2,
   },
   selectionFrameSelected: {
     borderRadius: ROW_BORDER_RADIUS,
-    bottom: 3,
-    left: -6,
-    right: -6,
-    top: 3,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    top: 0,
   },
   selectionFrameSelectedGrouped: {
-    bottom: 4,
-    left: -10,
-    right: -10,
-    top: 4,
+    borderRadius: 10,
+    bottom: 2,
+    left: -6,
+    right: -6,
+    top: 2,
   },
   swipeableContainer: {
     alignSelf: 'stretch',
     backgroundColor: THEME_CARD,
     borderRadius: ROW_BORDER_RADIUS,
-    minHeight: 62,
+    minHeight: 56,
     overflow: 'hidden',
     width: '100%',
   },
@@ -1556,6 +1566,7 @@ const styles = StyleSheet.create({
   },
   swipeActionButton: {
     alignItems: 'center',
+    backgroundColor: '#F3F6FB',
     borderRadius: SWIPE_ACTION_BUTTON_WIDTH / 2,
     height: SWIPE_ACTION_BUTTON_WIDTH,
     justifyContent: 'center',
@@ -1570,13 +1581,13 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     elevation: 1,
     flexDirection: 'row',
-    minHeight: 62,
-    paddingHorizontal: 14,
-    paddingVertical: 16,
-    shadowColor: '#000000',
+    minHeight: 56,
+    paddingHorizontal: 15,
+    paddingVertical: 13,
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.045,
-    shadowRadius: 10,
+    shadowOpacity: 0.035,
+    shadowRadius: 8,
     width: '100%',
   },
   rowGrouped: {
@@ -1587,26 +1598,26 @@ const styles = StyleSheet.create({
     minHeight: GROUPED_ROW_MIN_HEIGHT,
     marginHorizontal: -16,
     paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingVertical: 11,
     position: 'relative',
     shadowOpacity: 0,
     width: 'auto',
   },
   rowPendingDelete: {
-    backgroundColor: '#F6F7F9',
-    borderColor: '#E0E2E7',
-    opacity: 0.68,
+    backgroundColor: '#F6F8FB',
+    borderColor: THEME_BORDER,
+    opacity: 0.64,
     shadowOpacity: 0,
     elevation: 0,
   },
   rowPinned: {
-    backgroundColor: '#F7F9FF',
-    borderColor: 'rgba(76, 120, 255, 0.2)',
+    backgroundColor: '#F7FAFF',
+    borderColor: 'rgba(59, 110, 246, 0.22)',
     shadowColor: THEME_ACCENT,
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.04,
   },
   rowPinnedGrouped: {
-    backgroundColor: 'rgba(76, 120, 255, 0.04)',
+    backgroundColor: 'rgba(59, 110, 246, 0.04)',
   },
   rowMenuTarget: {
     borderColor: THEME_MENU_TARGET_BORDER,
@@ -1689,48 +1700,55 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     color: THEME_TEXT,
     flexShrink: 1,
-    fontSize: 17,
-    fontWeight: FONT_REGULAR,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 16,
+    fontWeight: FONT_MEDIUM,
     includeFontPadding: false,
-    lineHeight: 23,
+    letterSpacing: -0.15,
+    lineHeight: 22,
     minWidth: 0,
   },
   textDone: {
-    color: THEME_TEXT_SECONDARY,
+    color: THEME_TEXT_TERTIARY,
+    fontWeight: FONT_REGULAR,
     textDecorationLine: 'line-through',
   },
   content: {
     alignSelf: 'stretch',
-    color: 'rgba(95, 91, 87, 0.68)',
+    color: THEME_TEXT_SECONDARY,
     flexShrink: 1,
-    fontSize: 14,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 13.5,
     fontWeight: FONT_REGULAR,
-    lineHeight: 20,
+    includeFontPadding: false,
+    lineHeight: 19,
     minWidth: 0,
   },
   contentTouchTarget: {
     alignSelf: 'stretch',
-    marginTop: 5,
+    marginTop: 4,
     minWidth: 0,
   },
   contentDone: {
-    color: THEME_TEXT_SECONDARY,
+    color: THEME_TEXT_TERTIARY,
     textDecorationLine: 'line-through',
   },
   searchHighlight: {
     backgroundColor: 'rgba(255, 211, 87, 0.55)',
   },
   textPendingDelete: {
-    color: THEME_TEXT_SECONDARY,
+    color: THEME_TEXT_TERTIARY,
     textDecorationLine: 'line-through',
   },
   contentPendingDelete: {
-    color: THEME_TEXT_SECONDARY,
+    color: THEME_TEXT_TERTIARY,
   },
   pendingDeleteText: {
     color: SWIPE_DELETE,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 16,
     marginTop: 6,
   },

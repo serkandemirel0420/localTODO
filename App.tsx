@@ -352,6 +352,38 @@ import {
   TODO_SORT_LABELS,
   TODO_SORT_OPTIONS,
 } from './src/todoOptions';
+import {
+  APP_FONT_FAMILY,
+  ensureAppFontsLoaded,
+  FONT_BOLD,
+  FONT_MEDIUM,
+  FONT_REGULAR,
+  FONT_SEMIBOLD,
+  RADIUS_LG,
+  RADIUS_MD,
+  RADIUS_PILL,
+  RADIUS_SHEET,
+  RADIUS_SM,
+  RADIUS_XL,
+  THEME_ACCENT,
+  THEME_ACCENT_BORDER,
+  THEME_ACCENT_SOFT,
+  THEME_BACKDROP,
+  THEME_BG,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_DANGER,
+  THEME_DANGER_BORDER,
+  THEME_DANGER_SOFT,
+  THEME_DANGER_TEXT,
+  THEME_DIVIDER,
+  THEME_SURFACE_MUTED,
+  THEME_SURFACE_SUBTLE,
+  THEME_TEXT,
+  THEME_TEXT_BODY,
+  THEME_TEXT_SECONDARY,
+  THEME_TEXT_TERTIARY,
+} from './src/theme';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -1645,44 +1677,31 @@ const ANDROID_STATUS_BAR_INSET = Platform.OS === 'android'
   : 0;
 const ANDROID_FULLSCREEN_TOP_MARGIN = Platform.OS === 'android' ? 12 : 0;
 // Android's dynamic status-bar inset is applied to the header separately.
-const APP_HEADER_TOP_GAP = Platform.OS === 'android' ? 0 : 8;
+const APP_HEADER_TOP_GAP = Platform.OS === 'android' ? 2 : 8;
 const HORIZONTAL_PADDING = 14;
-const FONT_REGULAR = '400' as const;
-const FONT_MEDIUM = '500' as const;
-const FONT_SEMIBOLD = '600' as const;
-const THEME_BG = '#F4F6F8';
-const THEME_CARD = '#FFFFFF';
-const THEME_TEXT = '#212121';
-const THEME_TEXT_SECONDARY = '#8E8E93';
-const THEME_TEXT_TERTIARY = '#A8ABB3';
-const THEME_ACCENT = '#4C78FF';
-const THEME_ACCENT_SOFT = '#E8EEFF';
-const THEME_DANGER = '#D32F2F';
-const THEME_DANGER_SOFT = '#D9645A';
-const THEME_BORDER = '#E8EAED';
-const TODO_DETAIL_SELECTION_COLOR = '#C0C0C0';
-const TODO_DETAIL_TITLE_LINE_HEIGHT = 27;
+const TODO_DETAIL_SELECTION_COLOR = 'rgba(59, 110, 246, 0.28)';
+const TODO_DETAIL_TITLE_LINE_HEIGHT = 28;
 const CREATE_DRAWER_MIN_FIELD_HEIGHT = 44;
 const CREATE_DRAWER_CONTENT_PREVIEW_HEIGHT = 48;
 const TODO_DETAIL_CONTENT_VISIBLE_LINES = 6;
 const TODO_DETAIL_CONTENT_INPUT_MIN_HEIGHT = 165;
 const TODO_DETAIL_CONTENT_EXTRA_LINES = 5;
-const CARD_BORDER_RADIUS = 5;
-const CONTROL_BORDER_RADIUS = 4;
+const CARD_BORDER_RADIUS = RADIUS_LG;
+const CONTROL_BORDER_RADIUS = RADIUS_MD;
 const PULL_MAX = 178;
 const DOUBLE_TAP_DELAY = 300;
 const EDITOR_INPUT_SCROLL_GESTURE_THRESHOLD = 8;
 const EDGE_BACK_WIDTH = 28;
-const LIST_MENU_HEIGHT_RATIO = 0.5;
+const LIST_MENU_HEIGHT_RATIO = 0.52;
 const NAV_ACCENT = THEME_ACCENT;
 const NAV_ICON_INACTIVE = THEME_TEXT_SECONDARY;
 const QUICK_PRESET_NAV_ICON_ROW_HEIGHT = 40;
 const QUICK_PRESET_NAV_HEIGHT = QUICK_PRESET_NAV_ICON_ROW_HEIGHT;
-const BOTTOM_NAV_PRIMARY_HEIGHT = 52;
+const BOTTOM_NAV_PRIMARY_HEIGHT = 54;
 const BOTTOM_NAV_HEIGHT = QUICK_PRESET_NAV_HEIGHT + BOTTOM_NAV_PRIMARY_HEIGHT;
 const BOTTOM_NAV_BOTTOM_GAP = Platform.OS === 'android' ? 10 : 0;
 const BOTTOM_NAV_RESERVED_HEIGHT = BOTTOM_NAV_HEIGHT + BOTTOM_NAV_BOTTOM_GAP;
-const HEADER_SEARCH_ROW_HEIGHT = 70;
+const HEADER_SEARCH_ROW_HEIGHT = 64;
 type MaterialCommunityIconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 const toMaterialCommunityIconName = (iconName: string): MaterialCommunityIconName => (
   iconName as MaterialCommunityIconName
@@ -18333,7 +18352,7 @@ function TodoApp() {
       return 'Lists';
     }
 
-    return 'TODO';
+    return 'Tasks';
   }, [
     activeListDisplay.listLabel,
     hasTodoEditTargets,
@@ -18346,15 +18365,10 @@ function TodoApp() {
     selectedTodoCount,
     todoSelectMode,
   ]);
-  const appHeaderTitleLeftAligned =
-    !todoSelectMode
-    && !hasTodoEditTargets
-    && navTab !== 'notifications'
-    && Boolean(
-      openQuickPresetNavItem?.displayLabel
-      || openMenuPreset?.label
-      || activeMenuPreset?.label,
-    );
+
+  useEffect(() => {
+    void ensureAppFontsLoaded();
+  }, []);
 
   useEffect(() => {
     routineLogTapGateRef.current.reset();
@@ -21927,27 +21941,18 @@ function TodoApp() {
                 triggerSubtleHaptic();
               }}
               style={({ pressed }) => [
-                styles.appHeaderSideButton,
-                styles.appHeaderSideButtonLeft,
+                styles.appHeaderActionButton,
+                styles.appHeaderCloseSelectButton,
                 pressed && styles.appHeaderSideButtonPressed,
               ]}
             >
-              <Ionicons color={NAV_ACCENT} name="close" size={24} />
+              <Ionicons color={NAV_ACCENT} name="close" size={22} />
             </Pressable>
           ) : null}
           <Text
             numberOfLines={1}
             pointerEvents="none"
-            style={[
-              styles.appHeaderTitle,
-              (createFromSettingsCueVisible || canSaveOpenMenuPresetInHeader) && headerUndoEntry
-                ? styles.appHeaderTitleThreeActions
-                : null,
-              (appHeaderTitleLeftAligned || navTab === 'notifications') && styles.appHeaderTitleLeftAligned,
-              appHeaderTitleLeftAligned && (createFromSettingsCueVisible || canSaveOpenMenuPresetInHeader) && headerUndoEntry
-                ? styles.appHeaderTitleLeftAlignedThreeActions
-                : null,
-            ]}
+            style={styles.appHeaderTitle}
           >
             {appHeaderTitle}
           </Text>
@@ -21959,10 +21964,11 @@ function TodoApp() {
                 onPress={deleteSelectedTodos}
                 style={({ pressed }) => [
                   styles.appHeaderActionButton,
+                  styles.appHeaderDangerButton,
                   pressed && styles.appHeaderSideButtonPressed,
                 ]}
               >
-                <Ionicons color="#D14A42" name="trash-outline" size={22} />
+                <Ionicons color={THEME_DANGER} name="trash-outline" size={20} />
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -21970,74 +21976,73 @@ function TodoApp() {
                 onPress={markSelectedTodosDone}
                 style={({ pressed }) => [
                   styles.appHeaderActionButton,
+                  styles.appHeaderUndoButtonActive,
                   pressed && styles.appHeaderSideButtonPressed,
                 ]}
               >
                 <Ionicons
                   color={NAV_ACCENT}
                   name="checkmark"
-                  size={23}
+                  size={22}
                 />
               </Pressable>
             </View>
           ) : (
-            <>
-              <View style={styles.appHeaderActions}>
-                {headerUndoEntry ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityHint="Reverses the latest recorded change"
-                    accessibilityLabel={`Undo ${headerUndoEntry.label}`}
-                    onPress={() => applyUndoHistoryEntry(headerUndoEntry)}
-                    style={({ pressed }) => [
-                      styles.appHeaderActionButton,
-                      styles.appHeaderUndoButtonActive,
-                      pressed && styles.appHeaderSideButtonPressed,
-                    ]}
-                  >
-                    <Ionicons color={NAV_ACCENT} name="arrow-undo" size={22} />
-                  </Pressable>
-                ) : null}
-                {canSaveOpenMenuPresetInHeader ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityHint="Saves the modified filters to the open preset"
-                    accessibilityLabel={listMenuPresetSaveLabel}
-                    onPress={saveListMenuPreset}
-                    style={({ pressed }) => [
-                      styles.appHeaderActionButton,
-                      styles.appHeaderUndoButtonActive,
-                      pressed && styles.appHeaderSideButtonPressed,
-                    ]}
-                  >
-                    <Ionicons color={NAV_ACCENT} name="save-outline" size={21} />
-                  </Pressable>
-                ) : null}
-                {createFromSettingsCueVisible ? (
-                  <View pointerEvents="none" style={styles.appHeaderCreateFromSettingsCue}>
-                    <Ionicons color={THEME_CARD} name="add" size={19} />
-                  </View>
-                ) : null}
+            <View style={styles.appHeaderActions}>
+              {headerUndoEntry ? (
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityHint="Opens settings"
-                  accessibilityLabel="Settings"
-                  accessibilityState={{ selected: navTab === 'settings' }}
-                  onPress={() => handleNavTabPress('settings')}
+                  accessibilityHint="Reverses the latest recorded change"
+                  accessibilityLabel={`Undo ${headerUndoEntry.label}`}
+                  onPress={() => applyUndoHistoryEntry(headerUndoEntry)}
                   style={({ pressed }) => [
                     styles.appHeaderActionButton,
-                    navTab === 'settings' && styles.appHeaderSettingsButtonActive,
+                    styles.appHeaderUndoButtonActive,
                     pressed && styles.appHeaderSideButtonPressed,
                   ]}
                 >
-                  <Ionicons
-                    color={navTab === 'settings' ? NAV_ACCENT : NAV_ICON_INACTIVE}
-                    name="cog-outline"
-                    size={23}
-                  />
+                  <Ionicons color={NAV_ACCENT} name="arrow-undo" size={20} />
                 </Pressable>
-              </View>
-            </>
+              ) : null}
+              {canSaveOpenMenuPresetInHeader ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityHint="Saves the modified filters to the open preset"
+                  accessibilityLabel={listMenuPresetSaveLabel}
+                  onPress={saveListMenuPreset}
+                  style={({ pressed }) => [
+                    styles.appHeaderActionButton,
+                    styles.appHeaderUndoButtonActive,
+                    pressed && styles.appHeaderSideButtonPressed,
+                  ]}
+                >
+                  <Ionicons color={NAV_ACCENT} name="save-outline" size={20} />
+                </Pressable>
+              ) : null}
+              {createFromSettingsCueVisible ? (
+                <View pointerEvents="none" style={styles.appHeaderCreateFromSettingsCue}>
+                  <Ionicons color={THEME_CARD} name="add" size={19} />
+                </View>
+              ) : null}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityHint="Opens settings"
+                accessibilityLabel="Settings"
+                accessibilityState={{ selected: navTab === 'settings' }}
+                onPress={() => handleNavTabPress('settings')}
+                style={({ pressed }) => [
+                  styles.appHeaderActionButton,
+                  navTab === 'settings' && styles.appHeaderSettingsButtonActive,
+                  pressed && styles.appHeaderSideButtonPressed,
+                ]}
+              >
+                <Ionicons
+                  color={navTab === 'settings' ? NAV_ACCENT : NAV_ICON_INACTIVE}
+                  name="cog-outline"
+                  size={22}
+                />
+              </Pressable>
+            </View>
           )}
         </View>
 
@@ -22835,68 +22840,73 @@ function TodoApp() {
                     >
                       <View style={styles.menuDragHandle} accessibilityRole="adjustable">
                         <View style={styles.menuDragPill} />
-                        {activeTodoMenuId ? (
-                          <View
-                            accessibilityLabel="Editing item"
-                            accessibilityRole="image"
-                            style={styles.listMenuEditingItemIcon}
-                          >
-                            <Ionicons color={THEME_TEXT_SECONDARY} name="pencil" size={13} />
+                        {(activeTodoMenuId || showListMenuOwnerBadge || canUndoListMenuPreset || canSaveListMenuPreset) ? (
+                          <View style={styles.menuHeaderToolbar}>
+                            <View style={styles.menuHeaderToolbarLeading}>
+                              {showListMenuOwnerBadge ? (
+                                <View
+                                  style={[
+                                    styles.listMenuOwnerBadge,
+                                    hasTodoEditTargets
+                                      ? styles.listMenuOwnerBadgeItems
+                                      : styles.listMenuOwnerBadgePresets,
+                                  ]}
+                                >
+                                  <Ionicons
+                                    color={hasTodoEditTargets ? '#9A5B13' : THEME_ACCENT}
+                                    name={listMenuOwnerIcon}
+                                    size={14}
+                                  />
+                                  <Text
+                                    numberOfLines={1}
+                                    style={[
+                                      styles.listMenuOwnerBadgeText,
+                                      hasTodoEditTargets && styles.listMenuOwnerBadgeTextItems,
+                                    ]}
+                                  >
+                                    {listMenuOwnerLabel}
+                                  </Text>
+                                </View>
+                              ) : activeTodoMenuId ? (
+                                <View style={[styles.listMenuOwnerBadge, styles.listMenuOwnerBadgeItems]}>
+                                  <Ionicons color="#9A5B13" name="pencil" size={13} />
+                                  <Text style={[styles.listMenuOwnerBadgeText, styles.listMenuOwnerBadgeTextItems]}>
+                                    Editing item
+                                  </Text>
+                                </View>
+                              ) : null}
+                            </View>
+                            <View style={styles.menuHeaderToolbarActions}>
+                              {canUndoListMenuPreset ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Undo ${filterConfigUndoLabelRef.current}`}
+                                  hitSlop={LIST_MENU_ICON_HIT_SLOP}
+                                  onPress={undoPendingFilterConfigChanges}
+                                  style={({ pressed }) => [
+                                    styles.listMenuHeaderActionPill,
+                                    pressed && styles.listMenuArrowButtonPressed,
+                                  ]}
+                                >
+                                  <Ionicons color={THEME_ACCENT} name="arrow-undo" size={18} />
+                                </Pressable>
+                              ) : null}
+                              {canSaveListMenuPreset ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel={listMenuPresetSaveLabel}
+                                  hitSlop={LIST_MENU_ICON_HIT_SLOP}
+                                  onPress={saveListMenuPreset}
+                                  style={({ pressed }) => [
+                                    styles.listMenuHeaderActionPill,
+                                    pressed && styles.listMenuArrowButtonPressed,
+                                  ]}
+                                >
+                                  <Ionicons color={THEME_ACCENT} name="save-outline" size={19} />
+                                </Pressable>
+                              ) : null}
+                            </View>
                           </View>
-                        ) : null}
-                        {showListMenuOwnerBadge ? (
-                          <View
-                            style={[
-                              styles.listMenuOwnerBadge,
-                              hasTodoEditTargets
-                                ? styles.listMenuOwnerBadgeItems
-                                : styles.listMenuOwnerBadgePresets,
-                            ]}
-                          >
-                            <Ionicons
-                              color={hasTodoEditTargets ? '#7A4E1D' : THEME_ACCENT}
-                              name={listMenuOwnerIcon}
-                              size={14}
-                            />
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.listMenuOwnerBadgeText,
-                                hasTodoEditTargets && styles.listMenuOwnerBadgeTextItems,
-                              ]}
-                            >
-                              {listMenuOwnerLabel}
-                            </Text>
-                          </View>
-                        ) : null}
-                        {canUndoListMenuPreset ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={`Undo ${filterConfigUndoLabelRef.current}`}
-                            hitSlop={LIST_MENU_ICON_HIT_SLOP}
-                            onPress={undoPendingFilterConfigChanges}
-                            style={({ pressed }) => [
-                              styles.listMenuHeaderUndoButton,
-                              canSaveListMenuPreset && styles.listMenuHeaderUndoButtonWithSave,
-                              pressed && styles.listMenuArrowButtonPressed,
-                            ]}
-                          >
-                            <Ionicons color={THEME_ACCENT} name="arrow-undo" size={19} />
-                          </Pressable>
-                        ) : null}
-                        {canSaveListMenuPreset ? (
-                          <Pressable
-                            accessibilityRole="button"
-                            accessibilityLabel={listMenuPresetSaveLabel}
-                            hitSlop={LIST_MENU_ICON_HIT_SLOP}
-                            onPress={saveListMenuPreset}
-                            style={({ pressed }) => [
-                              styles.listMenuHeaderSaveButton,
-                              pressed && styles.listMenuArrowButtonPressed,
-                            ]}
-                          >
-                            <Ionicons color={THEME_ACCENT} name="save-outline" size={20} />
-                          </Pressable>
                         ) : null}
                       </View>
                       <PanGestureHandler
@@ -28040,13 +28050,15 @@ const styles = StyleSheet.create({
   },
   voiceWidgetFallbackText: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     lineHeight: 18,
   },
   voiceWidgetFallbackDismiss: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: FONT_SEMIBOLD,
   },
   voiceListeningHeader: {
     flexDirection: 'row',
@@ -28066,15 +28078,19 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   voiceListeningStatusText: {
-    color: '#2B303A',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
   voiceListeningTimerText: {
-    color: '#8A919E',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: FONT_SEMIBOLD,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   voiceListeningContextChip: {
     flexDirection: 'row',
@@ -28085,13 +28101,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 10,
-    backgroundColor: '#F3F5F8',
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   voiceListeningContextText: {
-    color: '#5C6473',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: FONT_MEDIUM,
     flexShrink: 1,
+    includeFontPadding: false,
   },
   createDrawerVoiceNoteBanner: {
     flexDirection: 'row',
@@ -28101,26 +28119,29 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     marginBottom: 8,
     borderRadius: 10,
-    backgroundColor: '#F3F6FD',
-    borderWidth: 1,
-    borderColor: '#DCE5F8',
+    backgroundColor: THEME_ACCENT_SOFT,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: THEME_ACCENT_BORDER,
   },
   createDrawerVoiceNoteText: {
     flex: 1,
-    color: '#38466B',
-    fontSize: 12,
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
     lineHeight: 17,
   },
   voiceListeningLangChip: {
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: '#F2F4F8',
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   voiceListeningLangText: {
-    color: '#5E6675',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: FONT_BOLD,
+    includeFontPadding: false,
     letterSpacing: 0.2,
   },
   voiceListeningTranscriptCard: {
@@ -28129,9 +28150,9 @@ const styles = StyleSheet.create({
     minHeight: 84,
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: '#F7F9FC',
+    backgroundColor: THEME_SURFACE_MUTED,
     borderWidth: 1,
-    borderColor: '#E9EDF4',
+    borderColor: THEME_BORDER,
   },
   voiceListeningTranscript: {
     flexGrow: 0,
@@ -28143,20 +28164,23 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
   },
   voiceListeningTranscriptText: {
-    fontSize: 17,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 16.5,
     lineHeight: 25,
   },
   voiceListeningTranscriptLeading: {
-    color: '#8C93A1',
-    fontWeight: '400',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
+    fontWeight: FONT_REGULAR,
   },
   voiceListeningTranscriptRecent: {
-    color: '#1A1E26',
-    fontWeight: '500',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontWeight: FONT_MEDIUM,
   },
   voiceListeningCaret: {
-    color: '#E04848',
-    fontWeight: '700',
+    color: THEME_DANGER,
+    fontWeight: FONT_BOLD,
   },
   voiceListeningEmptyBody: {
     paddingHorizontal: 16,
@@ -28165,7 +28189,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   voiceListeningHintText: {
-    color: '#8890A0',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     lineHeight: 20,
     textAlign: 'center',
@@ -28184,8 +28209,10 @@ const styles = StyleSheet.create({
   },
   voiceListeningJumpText: {
     color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
   voiceListeningControls: {
     flexDirection: 'row',
@@ -28322,50 +28349,53 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   todoContentLinkOptionsRoot: {
-    backgroundColor: 'rgba(30, 27, 24, 0.42)',
+    backgroundColor: THEME_BACKDROP,
     flex: 1,
     justifyContent: 'flex-end',
-    paddingBottom: 12,
+    paddingBottom: 14,
     paddingHorizontal: HORIZONTAL_PADDING,
     paddingTop: TOP_SAFE_GAP + 24,
   },
   todoContentLinkOptionsCard: {
     alignSelf: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E4DDD4',
-    borderRadius: CARD_BORDER_RADIUS,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_XL,
     borderWidth: StyleSheet.hairlineWidth,
     elevation: 12,
     maxWidth: 430,
-    padding: 18,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.16,
+    padding: 20,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.14,
     shadowRadius: 24,
     width: '100%',
   },
   todoContentLinkOptionsIcon: {
     alignItems: 'center',
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#D6E0FF',
+    borderColor: THEME_ACCENT_BORDER,
     borderRadius: CONTROL_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
-    height: 38,
+    height: 40,
     justifyContent: 'center',
-    marginBottom: 13,
-    width: 38,
+    marginBottom: 12,
+    width: 40,
   },
   todoContentLinkOptionsTitle: {
     color: THEME_TEXT,
-    fontSize: 20,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 19,
     fontWeight: FONT_SEMIBOLD,
-    lineHeight: 26,
+    includeFontPadding: false,
+    lineHeight: 25,
   },
   todoContentLinkOptionsUrl: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     lineHeight: 20,
-    marginTop: 7,
+    marginTop: 6,
   },
   todoContentLinkOptionsActions: {
     flexDirection: 'row',
@@ -28378,29 +28408,31 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     gap: 7,
-    height: 42,
+    height: 44,
     justifyContent: 'center',
   },
   todoContentLinkOptionsCancelButton: {
-    backgroundColor: THEME_BG,
-    borderColor: '#E8E2DA',
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   todoContentLinkOptionsOpenButton: {
     backgroundColor: THEME_ACCENT,
   },
   todoContentLinkOptionsButtonPressed: {
-    opacity: 0.74,
+    opacity: 0.78,
   },
   todoContentLinkOptionsCancelText: {
     color: THEME_TEXT,
-    fontSize: 15,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
   todoContentLinkOptionsOpenText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
   latestWidgetModalRoot: {
     flex: 1,
@@ -28411,24 +28443,24 @@ const styles = StyleSheet.create({
   },
   latestWidgetModalCard: {
     alignSelf: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E4DDD4',
-    borderRadius: 18,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_XL,
     borderWidth: StyleSheet.hairlineWidth,
     elevation: 12,
     maxHeight: '84%',
     maxWidth: 430,
-    minHeight: '64%',
+    minHeight: '60%',
     overflow: 'hidden',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.16,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.14,
     shadowRadius: 24,
     width: '100%',
   },
   latestWidgetModalHeader: {
     alignItems: 'center',
-    borderBottomColor: '#F0E9E1',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -28442,14 +28474,18 @@ const styles = StyleSheet.create({
   },
   latestWidgetModalEyebrow: {
     color: THEME_ACCENT,
-    fontSize: 13,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 11.5,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: 0.7,
+    includeFontPadding: false,
+    letterSpacing: 0.8,
   },
   latestWidgetModalCounter: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
   },
   latestWidgetModalBody: {
     flex: 1,
@@ -28462,37 +28498,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'flex-start',
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#D6E0FF',
-    borderRadius: 9,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: RADIUS_SM,
     flexDirection: 'row',
     gap: 6,
     maxWidth: '100%',
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
     paddingVertical: 5,
   },
   latestWidgetModalListText: {
     color: THEME_ACCENT,
     flexShrink: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
   latestWidgetModalTitle: {
     color: THEME_TEXT,
-    fontSize: 23,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 22,
     fontWeight: FONT_SEMIBOLD,
-    lineHeight: 30,
-    marginTop: 15,
+    letterSpacing: -0.2,
+    lineHeight: 29,
+    marginTop: 14,
   },
   latestWidgetModalContent: {
-    color: '#665E57',
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     lineHeight: 22,
     marginTop: 10,
   },
   latestWidgetModalActions: {
     alignItems: 'center',
-    borderTopColor: '#F0E9E1',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 9,
@@ -28502,11 +28541,9 @@ const styles = StyleSheet.create({
   },
   latestWidgetModalNavButton: {
     alignItems: 'center',
-    backgroundColor: THEME_BG,
-    borderColor: '#E8E2DA',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: 42,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: RADIUS_MD,
+    height: 44,
     justifyContent: 'center',
     width: 46,
   },
@@ -28516,17 +28553,19 @@ const styles = StyleSheet.create({
   latestWidgetModalOpenItemButton: {
     alignItems: 'center',
     backgroundColor: THEME_ACCENT,
-    borderRadius: 14,
+    borderRadius: RADIUS_MD,
     flex: 1,
     flexDirection: 'row',
     gap: 8,
-    height: 42,
+    height: 44,
     justifyContent: 'center',
   },
   latestWidgetModalOpenItemText: {
     color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
   deletedTodoDetailModalRoot: {
     flex: 1,
@@ -28568,17 +28607,17 @@ const styles = StyleSheet.create({
   },
   todoDetailBackdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(30, 27, 24, 0.42)',
+    backgroundColor: THEME_BACKDROP,
   },
   todoDetailCard: {
     alignSelf: 'stretch',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E4DDD4',
-    borderRadius: CARD_BORDER_RADIUS,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_XL,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 14 },
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.14,
     shadowRadius: 24,
     elevation: 10,
@@ -28598,12 +28637,12 @@ const styles = StyleSheet.create({
   },
   todoDetailHeader: {
     alignItems: 'flex-start',
-    borderBottomColor: '#F0E9E1',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 12,
     paddingBottom: 14,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 18,
   },
   todoDetailHeaderExpanded: {
@@ -28611,13 +28650,13 @@ const styles = StyleSheet.create({
   },
   todoDetailFooterActions: {
     alignItems: 'center',
-    borderTopColor: '#F0E9E1',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 8,
     justifyContent: 'flex-end',
     paddingBottom: 16,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 12,
   },
   todoDetailCheckboxButton: {
@@ -28630,18 +28669,23 @@ const styles = StyleSheet.create({
   },
   todoDetailTitleText: {
     color: THEME_TEXT,
-    fontSize: 21,
-    fontWeight: FONT_REGULAR,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 20,
+    fontWeight: FONT_SEMIBOLD,
+    letterSpacing: -0.2,
     lineHeight: TODO_DETAIL_TITLE_LINE_HEIGHT,
   },
   todoDetailTitlePlaceholder: {
-    color: '#B5ADA5',
+    color: THEME_TEXT_TERTIARY,
+    fontWeight: FONT_REGULAR,
   },
   todoDetailTitleInput: {
     color: THEME_TEXT,
     flex: 1,
-    fontSize: 21,
-    fontWeight: FONT_REGULAR,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 20,
+    fontWeight: FONT_SEMIBOLD,
+    letterSpacing: -0.2,
     lineHeight: TODO_DETAIL_TITLE_LINE_HEIGHT,
     minHeight: 34,
     minWidth: 0,
@@ -28650,13 +28694,11 @@ const styles = StyleSheet.create({
   },
   todoDetailCloseButton: {
     alignItems: 'center',
-    backgroundColor: THEME_BG,
-    borderColor: '#E8E2DA',
-    borderRadius: 16,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: 34,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: 18,
+    height: 36,
     justifyContent: 'center',
-    width: 34,
+    width: 36,
   },
   todoDetailCloseButtonPressed: {
     opacity: 0.72,
@@ -28664,18 +28706,17 @@ const styles = StyleSheet.create({
   },
   todoDetailSaveButton: {
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#D6E0FF',
   },
   todoDetailSaveButtonDisabled: {
-    backgroundColor: '#F2EFEA',
-    borderColor: '#E8E2DA',
+    backgroundColor: THEME_SURFACE_MUTED,
+    opacity: 0.5,
   },
   todoDetailContentContainer: {
-    borderTopColor: '#ECE9E4',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexShrink: 1,
     paddingBottom: 16,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 12,
     position: 'relative',
   },
@@ -28683,8 +28724,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   todoDetailContentContainerCompact: {
-    paddingBottom: 8,
-    paddingTop: 8,
+    paddingBottom: 10,
+    paddingTop: 10,
   },
   todoDetailContentPreview: {
     alignItems: 'flex-start',
@@ -28694,22 +28735,24 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   todoDetailContentPreviewText: {
-    color: '#3A332E',
+    color: THEME_TEXT_BODY,
     flex: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
-    lineHeight: 21,
+    lineHeight: 22,
     fontWeight: FONT_REGULAR,
   },
   todoDetailContentPreviewPlaceholder: {
-    color: '#8B8178',
+    color: THEME_TEXT_TERTIARY,
   },
   todoDetailContentInput: {
-    color: '#3A332E',
+    color: THEME_TEXT_BODY,
     flexShrink: 1,
-    fontSize: 17,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 16,
     fontWeight: FONT_REGULAR,
     letterSpacing: 0,
-    lineHeight: 25,
+    lineHeight: 24,
     minHeight: TODO_DETAIL_CONTENT_INPUT_MIN_HEIGHT,
     paddingHorizontal: 0,
     paddingTop: 0,
@@ -28728,12 +28771,12 @@ const styles = StyleSheet.create({
   },
   deletedTodoDetailHeader: {
     alignItems: 'flex-start',
-    borderBottomColor: '#F0E9E1',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 12,
     paddingBottom: 14,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 18,
   },
   deletedTodoDetailHeaderText: {
@@ -28742,52 +28785,54 @@ const styles = StyleSheet.create({
   },
   deletedTodoDetailEyebrow: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_MEDIUM,
-    letterSpacing: 0,
+    includeFontPadding: false,
     lineHeight: 16,
     marginBottom: 4,
   },
   deletedTodoDetailTitle: {
     color: THEME_TEXT,
-    fontSize: 21,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 20,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: 0,
+    letterSpacing: -0.2,
     lineHeight: 27,
   },
   deletedTodoDetailContentContainer: {
     paddingBottom: 18,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingTop: 16,
   },
   deletedTodoDetailContentScroller: {
     flexShrink: 1,
   },
   deletedTodoDetailContentText: {
-    color: '#3A332E',
-    fontSize: 17,
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 16,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0,
-    lineHeight: 25,
+    lineHeight: 24,
     minHeight: 96,
   },
   deletedTodoDetailMeta: {
-    borderTopColor: '#F0E9E1',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0,
     lineHeight: 18,
     marginTop: 18,
     paddingTop: 12,
   },
   deletedTodoDetailActions: {
-    borderTopColor: '#F0E9E1',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 10,
-    padding: 14,
+    padding: 16,
   },
   deletedTodoDetailRestoreButton: {
     alignItems: 'center',
@@ -28795,39 +28840,41 @@ const styles = StyleSheet.create({
     borderRadius: CONTROL_BORDER_RADIUS,
     flex: 1,
     justifyContent: 'center',
-    minHeight: 48,
+    minHeight: 46,
     minWidth: 0,
     paddingHorizontal: 12,
   },
   deletedTodoDetailRestoreButtonText: {
     color: THEME_ACCENT,
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
-    letterSpacing: 0,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
     textAlign: 'center',
   },
   deletedTodoDetailDeleteButton: {
     alignItems: 'center',
-    backgroundColor: '#F8EDEA',
+    backgroundColor: THEME_DANGER_SOFT,
     borderRadius: CONTROL_BORDER_RADIUS,
     flex: 1,
     justifyContent: 'center',
-    minHeight: 48,
+    minHeight: 46,
     minWidth: 0,
     paddingHorizontal: 12,
   },
   deletedTodoDetailDeleteButtonText: {
-    color: '#8F4D46',
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
-    letterSpacing: 0,
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
     textAlign: 'center',
   },
   presetSaveModalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(30, 27, 24, 0.42)',
+    backgroundColor: THEME_BACKDROP,
     justifyContent: 'center',
     paddingHorizontal: HORIZONTAL_PADDING,
   },
@@ -28838,19 +28885,24 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   presetSaveModalCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: CARD_BORDER_RADIUS,
+    backgroundColor: THEME_CARD,
+    borderRadius: RADIUS_XL,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E4DDD4',
-    paddingHorizontal: 18,
+    borderColor: THEME_BORDER,
+    paddingHorizontal: 20,
     paddingTop: 20,
-    paddingBottom: 16,
+    paddingBottom: 18,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.14,
+    shadowRadius: 24,
+    elevation: 10,
     width: '100%',
   },
   filterListCreateModalCard: {
     alignSelf: 'center',
     maxWidth: 380,
-    paddingBottom: 15,
+    paddingBottom: 16,
   },
   filterListCreateModalHeader: {
     alignItems: 'center',
@@ -28859,9 +28911,7 @@ const styles = StyleSheet.create({
   filterListCreateModalIcon: {
     alignItems: 'center',
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#CADDD5',
     borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     height: 42,
     justifyContent: 'center',
     width: 42,
@@ -28873,15 +28923,18 @@ const styles = StyleSheet.create({
   },
   filterListCreateModalEyebrow: {
     color: THEME_ACCENT,
-    fontSize: 10,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 10.5,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: 1.1,
-    lineHeight: 13,
+    includeFontPadding: false,
+    letterSpacing: 1.0,
+    lineHeight: 14,
     marginTop: 1,
   },
   filterListCreateModalHint: {
     color: THEME_TEXT_TERTIARY,
-    fontSize: 12,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
     fontWeight: FONT_REGULAR,
     lineHeight: 17,
     marginTop: 7,
@@ -28893,12 +28946,15 @@ const styles = StyleSheet.create({
   },
   presetSaveModalTitle: {
     color: THEME_TEXT,
-    fontSize: 18,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 19,
     fontWeight: FONT_SEMIBOLD,
-    lineHeight: 24,
+    includeFontPadding: false,
+    lineHeight: 25,
   },
   presetSaveModalMessage: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
@@ -28915,8 +28971,9 @@ const styles = StyleSheet.create({
     borderRadius: CONTROL_BORDER_RADIUS,
     backgroundColor: THEME_BG,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E8E2DA',
+    borderColor: THEME_BORDER,
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
@@ -28960,7 +29017,7 @@ const styles = StyleSheet.create({
   },
   googleDrivePickerSwipeActions: {
     alignItems: 'center',
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     flexDirection: 'row',
     justifyContent: 'flex-end',
     minHeight: 62,
@@ -28968,7 +29025,7 @@ const styles = StyleSheet.create({
   },
   googleDrivePickerSwipeDelete: {
     alignItems: 'center',
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     justifyContent: 'center',
     minHeight: 62,
     width: BACKUP_SLOT_SWIPE_DELETE_WIDTH,
@@ -28976,7 +29033,7 @@ const styles = StyleSheet.create({
   googleDrivePickerChoice: {
     alignItems: 'center',
     backgroundColor: THEME_BG,
-    borderColor: '#E8E2DA',
+    borderColor: THEME_BORDER,
     borderRadius: CONTROL_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
@@ -29012,12 +29069,14 @@ const styles = StyleSheet.create({
   },
   googleDrivePickerChoiceTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_MEDIUM,
     lineHeight: 20,
   },
   googleDrivePickerChoiceSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
@@ -29025,8 +29084,9 @@ const styles = StyleSheet.create({
   },
   googleDrivePickerChoiceAction: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
     lineHeight: 18,
   },
   googleDrivePickerChoiceActionDisabled: {
@@ -29034,6 +29094,7 @@ const styles = StyleSheet.create({
   },
   googleDrivePickerEmptyText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
@@ -29046,52 +29107,56 @@ const styles = StyleSheet.create({
     marginTop: 18,
   },
   presetSaveModalButton: {
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: CONTROL_BORDER_RADIUS,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
+    paddingHorizontal: 18,
   },
   presetSaveModalButtonSecondary: {
-    backgroundColor: THEME_BG,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E8E2DA',
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   presetSaveModalButtonPrimary: {
     backgroundColor: THEME_ACCENT,
   },
   presetSaveModalButtonDanger: {
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     flexDirection: 'row',
     gap: 6,
   },
   presetSaveModalButtonPressed: {
-    opacity: 0.78,
+    opacity: 0.8,
     transform: [{ scale: 0.98 }],
   },
   presetSaveModalButtonSecondaryText: {
-    color: '#2A2520',
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   presetSaveModalButtonPrimaryText: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   presetSaveModalButtonDangerText: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   settingsHeader: {
-    minHeight: TOP_SAFE_GAP + 74,
+    minHeight: TOP_SAFE_GAP + 68,
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E8E2DA',
+    borderBottomColor: THEME_BORDER,
     flexDirection: 'row',
     gap: 14,
     justifyContent: 'space-between',
@@ -29110,53 +29175,58 @@ const styles = StyleSheet.create({
   },
   settingsTitle: {
     color: THEME_TEXT,
-    fontSize: 24,
-    fontWeight: FONT_REGULAR,
-    lineHeight: 30,
-    letterSpacing: 0,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 23,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+    lineHeight: 29,
+    letterSpacing: -0.3,
   },
   settingsSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 18,
-    letterSpacing: 0.1,
     marginTop: 2,
   },
   settingsCloseButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME_CARD,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E4DDD4',
+    borderColor: THEME_BORDER,
   },
   settingsCloseButtonPressed: {
     opacity: 0.72,
     transform: [{ scale: 0.96 }],
   },
   settingsCloseIcon: {
-    color: '#2A2520',
-    fontSize: 26,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 24,
     fontWeight: FONT_REGULAR,
-    lineHeight: 28,
+    includeFontPadding: false,
+    lineHeight: 26,
   },
   settingsBody: {
     flex: 1,
   },
   settingsBodyContent: {
     paddingHorizontal: HORIZONTAL_PADDING,
-    paddingTop: 22,
+    paddingTop: 18,
     paddingBottom: 34,
   },
   settingsSection: {
     width: '100%',
-    marginBottom: 18,
+    marginBottom: 16,
   },
   settingsSectionHeader: {
-    minHeight: 58,
+    minHeight: 54,
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -29166,7 +29236,7 @@ const styles = StyleSheet.create({
     borderRadius: CONTROL_BORDER_RADIUS,
     flex: 1,
     justifyContent: 'center',
-    minHeight: 50,
+    minHeight: 48,
     minWidth: 0,
     paddingRight: 12,
   },
@@ -29175,37 +29245,42 @@ const styles = StyleSheet.create({
   },
   settingsSectionChevronButton: {
     alignItems: 'center',
-    borderRadius: 21,
-    height: 42,
+    borderRadius: 20,
+    height: 40,
     justifyContent: 'center',
     marginLeft: 12,
     marginRight: 2,
-    width: 42,
+    width: 40,
   },
   settingsSectionChevronButtonPressed: {
-    backgroundColor: '#F6EFE8',
-    opacity: 0.76,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    opacity: 0.8,
   },
   settingsSectionTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 16,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 21,
-    letterSpacing: 0.1,
+    letterSpacing: -0.1,
   },
   settingsSectionSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 18,
-    letterSpacing: 0.1,
-    marginTop: 3,
+    marginTop: 2,
   },
   settingsSectionChevron: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 25,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 24,
     fontWeight: FONT_REGULAR,
-    lineHeight: 27,
+    includeFontPadding: false,
+    lineHeight: 26,
     transform: [{ rotate: '0deg' }],
   },
   settingsSectionChevronExpanded: {
@@ -29213,24 +29288,24 @@ const styles = StyleSheet.create({
   },
   settingsCard: {
     borderRadius: CARD_BORDER_RADIUS,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E4DED6',
-    padding: 14,
+    backgroundColor: THEME_CARD,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: THEME_BORDER,
+    padding: 15,
     overflow: 'hidden',
   },
   settingsEmptyText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
     lineHeight: 19,
-    letterSpacing: 0.1,
   },
   settingsHistoryGroup: {
     width: '100%',
   },
   settingsHistoryGroupSpaced: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: 12,
     paddingTop: 12,
@@ -29244,6 +29319,7 @@ const styles = StyleSheet.create({
   },
   settingsHistoryGroupLabel: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_MEDIUM,
     lineHeight: 16,
@@ -29259,11 +29335,11 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   settingsHistoryRowSeparated: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   settingsHistoryRowPressed: {
-    backgroundColor: '#FAF6F0',
+    backgroundColor: THEME_SURFACE_MUTED,
   },
   settingsHistoryTextWrap: {
     flex: 1,
@@ -29271,6 +29347,7 @@ const styles = StyleSheet.create({
   },
   settingsHistoryTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_MEDIUM,
     lineHeight: 20,
@@ -29284,12 +29361,14 @@ const styles = StyleSheet.create({
   },
   settingsHistoryDetailItem: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_MEDIUM,
     lineHeight: 16,
   },
   settingsHistoryDetailTarget: {
-    color: '#504A43',
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
     lineHeight: 19,
@@ -29302,18 +29381,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   settingsHistoryPreviewBackdrop: {
-    backgroundColor: 'rgba(30, 27, 24, 0.36)',
+    backgroundColor: THEME_BACKDROP,
     flex: 1,
     justifyContent: 'flex-end',
   },
   settingsHistoryPreviewSheet: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E7E0D8',
-    borderTopLeftRadius: CARD_BORDER_RADIUS,
-    borderTopRightRadius: CARD_BORDER_RADIUS,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderTopLeftRadius: RADIUS_SHEET,
+    borderTopRightRadius: RADIUS_SHEET,
     borderWidth: StyleSheet.hairlineWidth,
     maxHeight: '86%',
-    paddingBottom: 16,
+    paddingBottom: 18,
     paddingHorizontal: HORIZONTAL_PADDING,
     paddingTop: 18,
   },
@@ -29328,12 +29407,14 @@ const styles = StyleSheet.create({
   },
   settingsHistoryPreviewTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 18,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_SEMIBOLD,
     lineHeight: 24,
   },
   settingsHistoryPreviewSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
@@ -29341,7 +29422,7 @@ const styles = StyleSheet.create({
   },
   settingsHistoryPreviewCloseButton: {
     alignItems: 'center',
-    backgroundColor: '#F7F5F2',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: 18,
     height: 36,
     justifyContent: 'center',
@@ -29357,21 +29438,22 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   settingsHistoryPreviewVersionCard: {
-    backgroundColor: '#FBFAF8',
-    borderColor: '#EEE7DE',
+    backgroundColor: THEME_SURFACE_MUTED,
+    borderColor: THEME_BORDER,
     borderRadius: CARD_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 12,
     paddingVertical: 12,
   },
   settingsHistoryPreviewTargetCard: {
-    backgroundColor: '#F8FAFF',
-    borderColor: '#DDE6FF',
+    backgroundColor: '#F6F9FF',
+    borderColor: THEME_ACCENT_BORDER,
   },
   settingsHistoryPreviewVersionTitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_MEDIUM,
     lineHeight: 16,
     marginBottom: 2,
   },
@@ -29379,48 +29461,50 @@ const styles = StyleSheet.create({
     color: THEME_ACCENT,
   },
   settingsHistoryPreviewDetail: {
-    borderTopColor: '#EFE9E2',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 9,
     marginTop: 9,
   },
   settingsHistoryPreviewDetailItem: {
-    color: '#5D554D',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_MEDIUM,
     lineHeight: 16,
   },
   settingsHistoryPreviewDetailValue: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
     marginTop: 3,
   },
   settingsHistoryPreviewTargetValue: {
-    color: '#2F4B9B',
+    color: '#254EDB',
   },
   settingsHistoryTodoPreviewPair: {
     gap: 9,
   },
   settingsHistoryTodoPreviewCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E9E2DA',
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
     borderRadius: CARD_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 11,
-    paddingVertical: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
   },
   settingsHistoryTodoPreviewTargetCard: {
-    backgroundColor: '#F8FAFF',
-    borderColor: '#D8E4FF',
+    backgroundColor: '#F6F9FF',
+    borderColor: THEME_ACCENT_BORDER,
   },
   settingsHistoryTodoPreviewDeletedCard: {
-    backgroundColor: '#FAFAF9',
-    borderColor: '#E4DDD5',
+    backgroundColor: THEME_SURFACE_MUTED,
+    borderColor: THEME_BORDER,
   },
   settingsHistoryTodoPreviewMissingCard: {
-    backgroundColor: '#FBFAF8',
+    backgroundColor: THEME_SURFACE_MUTED,
   },
   settingsHistoryTodoPreviewTopRow: {
     alignItems: 'center',
@@ -29431,40 +29515,38 @@ const styles = StyleSheet.create({
   },
   settingsHistoryTodoPreviewVersionLabel: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_MEDIUM,
     lineHeight: 16,
   },
   settingsHistoryTodoPreviewTargetLabel: {
     color: THEME_ACCENT,
   },
   settingsHistoryTodoPreviewStatusPill: {
-    backgroundColor: '#F4F6F9',
-    borderColor: '#E3E7EE',
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: RADIUS_SM,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
   settingsHistoryTodoPreviewStatusPillDone: {
-    backgroundColor: '#ECF9F1',
-    borderColor: '#BFE6CD',
+    backgroundColor: '#E9F7F0',
   },
   settingsHistoryTodoPreviewStatusPillDeleted: {
-    backgroundColor: '#FFF0EE',
-    borderColor: '#F0C8C3',
+    backgroundColor: THEME_DANGER_SOFT,
   },
   settingsHistoryTodoPreviewStatusText: {
-    color: '#626A73',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 11,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_MEDIUM,
     lineHeight: 14,
   },
   settingsHistoryTodoPreviewStatusTextDone: {
-    color: '#237A43',
+    color: '#16794B',
   },
   settingsHistoryTodoPreviewStatusTextDeleted: {
-    color: '#CF413A',
+    color: THEME_DANGER,
   },
   settingsHistoryTodoPreviewItem: {
     alignItems: 'flex-start',
@@ -29473,7 +29555,7 @@ const styles = StyleSheet.create({
     borderRadius: CARD_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    minHeight: 62,
+    minHeight: 58,
     overflow: 'hidden',
     paddingHorizontal: 12,
     paddingVertical: 12,
@@ -29507,26 +29589,29 @@ const styles = StyleSheet.create({
   },
   settingsHistoryTodoPreviewTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_MEDIUM,
     lineHeight: 20,
   },
   settingsHistoryTodoPreviewTitleDone: {
-    color: '#868B92',
+    color: THEME_TEXT_TERTIARY,
     textDecorationLine: 'line-through',
   },
   settingsHistoryTodoPreviewContent: {
-    color: '#6F7782',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
     marginTop: 3,
   },
   settingsHistoryTodoPreviewContentDone: {
-    color: '#9BA1AA',
+    color: THEME_TEXT_TERTIARY,
   },
   settingsHistoryTodoPreviewDeletedText: {
-    color: '#B25C55',
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
@@ -29534,7 +29619,7 @@ const styles = StyleSheet.create({
   },
   settingsHistoryTodoPreviewMissingBody: {
     alignItems: 'center',
-    borderColor: '#E9E2DA',
+    borderColor: THEME_BORDER,
     borderRadius: CARD_BORDER_RADIUS,
     borderStyle: 'dashed',
     borderWidth: StyleSheet.hairlineWidth,
@@ -29545,8 +29630,9 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   settingsHistoryTodoPreviewMissingText: {
-    color: '#7B736B',
+    color: THEME_TEXT_SECONDARY,
     flex: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
@@ -29565,40 +29651,42 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   settingsHistoryPreviewButtonSecondary: {
-    backgroundColor: '#F7F5F2',
-    borderColor: '#E8E2DA',
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   settingsHistoryPreviewButtonPrimary: {
     backgroundColor: THEME_ACCENT,
   },
   settingsHistoryPreviewButtonSecondaryText: {
-    color: THEME_TEXT_SECONDARY,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 19,
   },
   settingsHistoryPreviewButtonPrimaryText: {
     color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 19,
   },
   settingsDeletedList: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   settingsDeletedTodoRow: {
     alignItems: 'center',
-    borderBottomColor: '#F2EBE3',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 12,
-    minHeight: 66,
+    minHeight: 64,
     paddingVertical: 10,
   },
   settingsDeletedTodoRowPressed: {
-    backgroundColor: '#FAF6F0',
+    backgroundColor: THEME_SURFACE_MUTED,
   },
   settingsDeletedTodoTextWrap: {
     flex: 1,
@@ -29613,57 +29701,61 @@ const styles = StyleSheet.create({
   },
   settingsDeletedTodoTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_MEDIUM,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   settingsDeletedTodoContent: {
-    color: '#5F5B57',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
     marginTop: 2,
   },
   settingsDeletedTodoMeta: {
-    color: THEME_TEXT_SECONDARY,
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
     marginTop: 3,
   },
   settingsSegmentedControl: {
-    minHeight: 40,
+    minHeight: 42,
     borderRadius: CONTROL_BORDER_RADIUS,
-    backgroundColor: '#F3EEE7',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     flexDirection: 'row',
     marginTop: 10,
     padding: 3,
   },
   settingsSegmentButton: {
     flex: 1,
-    minHeight: 34,
-    borderRadius: 3,
+    minHeight: 36,
+    borderRadius: RADIUS_SM,
     alignItems: 'center',
     justifyContent: 'center',
   },
   settingsSegmentButtonSelected: {
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#3D3428',
+    backgroundColor: THEME_CARD,
+    shadowColor: '#0F172A',
     shadowOpacity: 0.06,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
     elevation: 1,
   },
   settingsSegmentButtonText: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 14,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 13.5,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 18,
-    letterSpacing: 0.1,
   },
   settingsSegmentButtonTextSelected: {
     color: THEME_TEXT,
+    fontWeight: FONT_SEMIBOLD,
   },
   settingsAddListRow: {
     alignItems: 'center',
@@ -29674,36 +29766,37 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     borderRadius: CONTROL_BORDER_RADIUS,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME_BG,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E4DED6',
+    borderColor: THEME_BORDER,
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
   },
   settingsAddListButton: {
-    minWidth: 64,
+    minWidth: 68,
     minHeight: 44,
     borderRadius: CONTROL_BORDER_RADIUS,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: THEME_ACCENT,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
   },
   settingsAddListButtonText: {
     color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
   },
   settingsTagCancelButton: {
     alignItems: 'center',
-    backgroundColor: '#F7F2EC',
-    borderColor: '#E4DED6',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     height: 44,
     justifyContent: 'center',
     width: 44,
@@ -29719,8 +29812,8 @@ const styles = StyleSheet.create({
   },
   settingsTagMain: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E4DED6',
+    backgroundColor: THEME_SURFACE_MUTED,
+    borderColor: THEME_BORDER,
     borderRadius: CONTROL_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     flex: 1,
@@ -29732,20 +29825,21 @@ const styles = StyleSheet.create({
   },
   settingsTagMainEditing: {
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#C9DED6',
+    borderColor: THEME_ACCENT_BORDER,
   },
   settingsTagText: {
     color: THEME_TEXT,
     flexShrink: 1,
-    fontSize: 15,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
     fontWeight: FONT_MEDIUM,
-    letterSpacing: 0,
+    includeFontPadding: false,
     lineHeight: 19,
     minWidth: 0,
   },
   settingsTagDeleteButton: {
     alignItems: 'center',
-    backgroundColor: '#F8EDEA',
+    backgroundColor: THEME_DANGER_SOFT,
     borderRadius: CONTROL_BORDER_RADIUS,
     height: 42,
     justifyContent: 'center',
@@ -29753,32 +29847,33 @@ const styles = StyleSheet.create({
   },
   settingsListReorderHint: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 13,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0.1,
     lineHeight: 18,
     marginTop: 12,
   },
   settingsListMenuOrderSection: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
-    marginHorizontal: -14,
+    marginHorizontal: -15,
     marginTop: 14,
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
     paddingTop: 14,
   },
   settingsListMenuOrderTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_MEDIUM,
-    letterSpacing: 0.1,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
   },
   settingsListMenuOrderSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0.1,
     lineHeight: 16,
     marginTop: 2,
   },
@@ -29792,6 +29887,7 @@ const styles = StyleSheet.create({
   settingsListSelectionText: {
     color: THEME_TEXT_SECONDARY,
     flex: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_MEDIUM,
     lineHeight: 18,
@@ -29806,27 +29902,31 @@ const styles = StyleSheet.create({
   },
   settingsListSelectionButton: {
     alignItems: 'center',
-    backgroundColor: '#F3EEE7',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: CONTROL_BORDER_RADIUS,
     flexDirection: 'row',
     gap: 5,
     justifyContent: 'center',
     minHeight: 36,
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
   },
   settingsListSelectionButtonText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 18,
   },
   settingsListSelectionDeleteButton: {
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
   },
   settingsListSelectionDeleteButtonText: {
     color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
   },
   settingsListSelectModeButton: {
@@ -29842,20 +29942,22 @@ const styles = StyleSheet.create({
   },
   settingsListSelectModeButtonText: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
   },
   settingsListEditor: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
-    marginHorizontal: -14,
+    marginHorizontal: -15,
     marginTop: 14,
     overflow: 'visible',
     position: 'relative',
   },
   settingsListGroup: {
-    borderBottomColor: '#F2EBE3',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     position: 'relative',
   },
@@ -29878,7 +29980,7 @@ const styles = StyleSheet.create({
     width: 36,
   },
   settingsListDragHandleSelected: {
-    backgroundColor: 'rgba(76, 120, 255, 0.12)',
+    backgroundColor: 'rgba(59, 110, 246, 0.12)',
   },
   settingsListSwipeWrap: {
     flex: 1,
@@ -29890,7 +29992,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     minHeight: 54,
-    paddingHorizontal: 14,
+    paddingHorizontal: 15,
     paddingVertical: 8,
   },
   settingsListRowSelected: {
@@ -29907,9 +30009,9 @@ const styles = StyleSheet.create({
   settingsListIconButton: {
     alignItems: 'center',
     alignSelf: 'center',
-    backgroundColor: THEME_CARD,
-    borderColor: THEME_TEXT,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_SM,
     borderWidth: StyleSheet.hairlineWidth,
     flexShrink: 0,
     height: 34,
@@ -29918,11 +30020,11 @@ const styles = StyleSheet.create({
   },
   settingsListTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_MEDIUM,
     includeFontPadding: false,
     lineHeight: 20,
-    letterSpacing: 0.1,
     textAlignVertical: 'center',
   },
   settingsListSelectButton: {
@@ -29938,10 +30040,8 @@ const styles = StyleSheet.create({
   },
   settingsListCountPill: {
     alignItems: 'center',
-    backgroundColor: THEME_CARD,
-    borderColor: THEME_BORDER,
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: RADIUS_PILL,
     flexShrink: 0,
     justifyContent: 'center',
     minWidth: 28,
@@ -29950,6 +30050,7 @@ const styles = StyleSheet.create({
   },
   settingsListCountText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_MEDIUM,
     includeFontPadding: false,
@@ -29969,7 +30070,7 @@ const styles = StyleSheet.create({
   },
   settingsListSwipeActions: {
     alignItems: 'center',
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     flexDirection: 'row',
     height: SETTINGS_LIST_ROW_HEIGHT,
     justifyContent: 'flex-end',
@@ -29977,7 +30078,7 @@ const styles = StyleSheet.create({
   },
   settingsListSwipeDelete: {
     alignItems: 'center',
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     height: SETTINGS_LIST_ROW_HEIGHT,
     justifyContent: 'center',
     width: SETTINGS_LIST_SWIPE_DELETE_WIDTH,
@@ -29998,7 +30099,7 @@ const styles = StyleSheet.create({
     borderColor: THEME_ACCENT,
   },
   settingsListIconChoicesScroll: {
-    borderTopColor: THEME_ACCENT_SOFT,
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: -2,
     maxHeight: 300,
@@ -30016,10 +30117,8 @@ const styles = StyleSheet.create({
   },
   settingsListIconCloseButton: {
     alignItems: 'center',
-    backgroundColor: THEME_CARD,
-    borderColor: THEME_TEXT,
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: RADIUS_SM,
     height: 34,
     justifyContent: 'center',
     width: 36,
@@ -30028,10 +30127,12 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   settingsListIconGroupTitle: {
-    color: THEME_TEXT,
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 11,
-    fontWeight: FONT_MEDIUM,
-    letterSpacing: 0.2,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+    letterSpacing: 0.5,
     lineHeight: 14,
     marginBottom: 8,
     textTransform: 'uppercase',
@@ -30043,23 +30144,23 @@ const styles = StyleSheet.create({
   },
   settingsListIconChoiceButton: {
     alignItems: 'center',
-    backgroundColor: THEME_CARD,
-    borderColor: THEME_TEXT,
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: 34,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderColor: 'transparent',
+    borderRadius: RADIUS_SM,
+    borderWidth: 1,
+    height: 36,
     justifyContent: 'center',
-    width: 36,
+    width: 38,
   },
   settingsListIconChoiceButtonSelected: {
     backgroundColor: THEME_ACCENT_SOFT,
     borderColor: THEME_ACCENT,
   },
   settingsListIconChoiceEmpty: {
-    backgroundColor: THEME_CARD,
-    borderColor: THEME_TEXT,
-    borderRadius: 3,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: 'transparent',
+    borderColor: THEME_TEXT_TERTIARY,
+    borderRadius: 4,
+    borderWidth: 1,
     height: 12,
     width: 12,
   },
@@ -30084,8 +30185,10 @@ const styles = StyleSheet.create({
   },
   settingsNavbarPresetAutoText: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 17,
   },
   settingsNavbarPresetToolbar: {
@@ -30097,23 +30200,23 @@ const styles = StyleSheet.create({
   settingsNavbarPresetAddButton: {
     alignItems: 'center',
     alignSelf: 'flex-start',
-    backgroundColor: '#F7F3EE',
-    borderColor: '#E8E2DA',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 6,
-    minHeight: 34,
-    paddingHorizontal: 11,
+    minHeight: 36,
+    paddingHorizontal: 12,
   },
   settingsNavbarPresetAddButtonText: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 17,
   },
   settingsNavbarPresetSlot: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: 14,
     paddingTop: 14,
@@ -30137,13 +30240,14 @@ const styles = StyleSheet.create({
   },
   settingsNavbarPresetDragHandle: {
     color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 16,
     fontWeight: FONT_MEDIUM,
     lineHeight: 18,
   },
   settingsNavbarPresetSlotIcon: {
     alignItems: 'center',
-    backgroundColor: '#F3EEE7',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: 17,
     height: 34,
     justifyContent: 'center',
@@ -30158,12 +30262,14 @@ const styles = StyleSheet.create({
   },
   settingsNavbarPresetSlotTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_MEDIUM,
     lineHeight: 18,
   },
   settingsNavbarPresetSlotValue: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
@@ -30184,11 +30290,11 @@ const styles = StyleSheet.create({
   },
   settingsNavbarPresetIconChoiceButton: {
     alignItems: 'center',
-    backgroundColor: '#F7F3EE',
-    borderColor: '#E8E2DA',
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: 34,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderColor: 'transparent',
+    borderRadius: RADIUS_SM,
+    borderWidth: 1,
+    height: 36,
     justifyContent: 'center',
     width: 38,
   },
@@ -30198,10 +30304,10 @@ const styles = StyleSheet.create({
   },
   settingsNavbarPresetChoiceButton: {
     alignItems: 'center',
-    backgroundColor: '#F7F3EE',
-    borderColor: '#E8E2DA',
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderColor: 'transparent',
+    borderRadius: RADIUS_SM,
+    borderWidth: 1,
     justifyContent: 'center',
     maxWidth: 148,
     minHeight: 34,
@@ -30213,17 +30319,20 @@ const styles = StyleSheet.create({
   },
   settingsNavbarPresetChoiceText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 17,
     maxWidth: 124,
   },
   settingsNavbarPresetChoiceTextSelected: {
     color: THEME_ACCENT,
+    fontWeight: FONT_SEMIBOLD,
   },
   settingsColorGroup: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     paddingTop: 14,
     marginTop: 14,
   },
@@ -30234,10 +30343,12 @@ const styles = StyleSheet.create({
   },
   settingsColorGroupTitle: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 12,
-    fontWeight: FONT_MEDIUM,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 11.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 16,
-    letterSpacing: 0.2,
+    letterSpacing: 0.5,
     marginBottom: 8,
     textTransform: 'uppercase',
   },
@@ -30262,12 +30373,13 @@ const styles = StyleSheet.create({
   settingsColorPreviewDotNoColor: {
     backgroundColor: 'transparent',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#A79F96',
+    borderColor: THEME_TEXT_TERTIARY,
   },
   settingsColorLabel: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_MEDIUM,
     lineHeight: 18,
     minWidth: 0,
   },
@@ -30277,9 +30389,10 @@ const styles = StyleSheet.create({
   },
   settingsColorSourceLabel: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 10,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 10.5,
     fontWeight: FONT_MEDIUM,
-    lineHeight: 13,
+    lineHeight: 14,
     marginTop: 1,
     minWidth: 0,
   },
@@ -30292,26 +30405,26 @@ const styles = StyleSheet.create({
     paddingRight: 2,
   },
   settingsColorSwatchButton: {
-    width: 32,
-    height: 32,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    width: 34,
+    height: 34,
+    borderRadius: RADIUS_SM,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E4DED6',
-    backgroundColor: '#F7F3EE',
+    borderColor: THEME_BORDER,
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   settingsColorSwatch: {
-    width: 16,
-    height: 16,
-    borderRadius: 3,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
   },
   settingsColorSwatchNoColor: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME_CARD,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#DAD3CB',
+    borderColor: THEME_BORDER,
   },
   settingsIconButton: {
     width: 34,
@@ -30319,22 +30432,24 @@ const styles = StyleSheet.create({
     borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F3EEE7',
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   settingsIconButtonActive: {
-    backgroundColor: '#DCE8E4',
+    backgroundColor: THEME_ACCENT_SOFT,
   },
   settingsIconButtonText: {
-    color: '#2A2520',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 16,
     fontWeight: FONT_MEDIUM,
     lineHeight: 20,
   },
   settingsDangerIconButton: {
-    backgroundColor: '#F8EDEA',
+    backgroundColor: THEME_DANGER_SOFT,
   },
   settingsDangerIconButtonText: {
-    color: '#8F4D46',
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 22,
     fontWeight: FONT_REGULAR,
     lineHeight: 24,
@@ -30352,25 +30467,26 @@ const styles = StyleSheet.create({
   },
   settingsRowTitle: {
     color: THEME_TEXT,
-    fontSize: 16,
-    fontWeight: FONT_REGULAR,
-    lineHeight: 21,
-    letterSpacing: 0.1,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 15,
+    fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
+    lineHeight: 20,
   },
   settingsRowSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
-    letterSpacing: 0.1,
     marginTop: 3,
   },
   settingsStatusPill: {
-    minWidth: 48,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    minWidth: 52,
+    borderRadius: RADIUS_PILL,
     alignItems: 'center',
-    backgroundColor: '#F3EEE7',
-    paddingHorizontal: 10,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    paddingHorizontal: 11,
     paddingVertical: 5,
   },
   settingsStatusPillEnabled: {
@@ -30378,20 +30494,21 @@ const styles = StyleSheet.create({
   },
   settingsStatusText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 16,
-    letterSpacing: 0.1,
   },
   settingsStatusTextEnabled: {
     color: THEME_ACCENT,
   },
   settingsWarningText: {
-    color: '#8F4D46',
-    fontSize: 12,
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
     fontWeight: FONT_REGULAR,
     lineHeight: 17,
-    letterSpacing: 0.1,
     marginTop: 10,
   },
   settingsSecondaryButtonPressed: {
@@ -30404,7 +30521,7 @@ const styles = StyleSheet.create({
   settingsOptionRow: {
     minHeight: 48,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -30414,11 +30531,11 @@ const styles = StyleSheet.create({
     opacity: 0.72,
   },
   settingsOptionText: {
-    color: '#2A2520',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   settingsShortcutList: {
     marginTop: 10,
@@ -30432,11 +30549,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   settingsShortcutRowSeparated: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   settingsShortcutRowSelected: {
-    backgroundColor: '#F4F8F6',
+    backgroundColor: THEME_ACCENT_SOFT,
   },
   settingsShortcutTextWrap: {
     flex: 1,
@@ -30445,6 +30562,7 @@ const styles = StyleSheet.create({
   },
   settingsShortcutCategory: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
@@ -30452,17 +30570,16 @@ const styles = StyleSheet.create({
   },
   settingsOptionValue: {
     color: THEME_ACCENT,
-    fontSize: 14,
-    fontWeight: FONT_MEDIUM,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 13.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
-    letterSpacing: 0.1,
   },
   settingsFontSizeControl: {
     alignItems: 'center',
-    backgroundColor: '#F4F6F8',
-    borderColor: '#E1E5EA',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 2,
     paddingHorizontal: 3,
@@ -30470,7 +30587,7 @@ const styles = StyleSheet.create({
   },
   settingsFontSizeButton: {
     alignItems: 'center',
-    borderRadius: 3,
+    borderRadius: RADIUS_SM,
     height: 34,
     justifyContent: 'center',
     width: 34,
@@ -30483,8 +30600,10 @@ const styles = StyleSheet.create({
   },
   settingsFontSizeValue: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
     minWidth: 28,
     textAlign: 'center',
@@ -30494,12 +30613,12 @@ const styles = StyleSheet.create({
     minHeight: 46,
   },
   settingsWidgetListRowSeparated: {
-    borderTopColor: '#F2EBE3',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: 0,
   },
   settingsPrimaryButton: {
-    minHeight: 50,
+    minHeight: 48,
     borderRadius: CONTROL_BORDER_RADIUS,
     alignItems: 'center',
     justifyContent: 'center',
@@ -30508,31 +30627,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   settingsPrimaryButtonPressed: {
-    opacity: 0.78,
+    opacity: 0.8,
     transform: [{ scale: 0.99 }],
   },
   settingsPrimaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   settingsRestoreButton: {
-    minHeight: 48,
+    minHeight: 46,
     borderRadius: CONTROL_BORDER_RADIUS,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F3EEE7',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     marginTop: 10,
     paddingHorizontal: 16,
   },
   settingsRestoreButtonText: {
-    color: '#2A2520',
-    fontSize: 15,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   settingsDisconnectButton: {
     minHeight: 38,
@@ -30542,18 +30663,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   settingsDisconnectButtonText: {
-    color: '#8F4D46',
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
-    letterSpacing: 0.1,
   },
   settingsBackupStatus: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
-    letterSpacing: 0.1,
     marginTop: 12,
   },
   settingsFirebaseSummaryRow: {
@@ -30573,57 +30695,36 @@ const styles = StyleSheet.create({
   appHeader: {
     alignItems: 'center',
     backgroundColor: 'transparent',
-    justifyContent: 'center',
-    minHeight: 50,
-    paddingBottom: 8,
+    flexDirection: 'row',
+    gap: 10,
+    minHeight: 48,
+    paddingBottom: 6,
     paddingHorizontal: HORIZONTAL_PADDING,
     paddingTop: APP_HEADER_TOP_GAP,
-    position: 'relative',
   },
   appHeaderTitle: {
     color: THEME_TEXT,
+    flex: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 21,
     fontWeight: FONT_SEMIBOLD,
-    lineHeight: 28,
-    letterSpacing: -0.3,
-    paddingHorizontal: 94,
-    textAlign: 'center',
-    width: '100%',
-  },
-  appHeaderTitleLeftAligned: {
-    paddingLeft: 0,
-    paddingRight: 94,
+    includeFontPadding: false,
+    letterSpacing: -0.35,
+    lineHeight: 27,
+    minWidth: 0,
     textAlign: 'left',
   },
-  appHeaderTitleThreeActions: {
-    paddingHorizontal: 134,
+  appHeaderCloseSelectButton: {
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
-  appHeaderTitleLeftAlignedThreeActions: {
-    paddingRight: 134,
-  },
-  appHeaderSideButton: {
-    alignItems: 'center',
-    borderRadius: 18,
-    height: 36,
-    justifyContent: 'center',
-    position: 'absolute',
-    top: Platform.OS === 'android' ? 0 : 4,
-    width: 36,
-    zIndex: 2,
-  },
-  appHeaderSideButtonLeft: {
-    left: HORIZONTAL_PADDING,
-  },
-  appHeaderSideButtonRight: {
-    right: HORIZONTAL_PADDING,
+  appHeaderDangerButton: {
+    backgroundColor: THEME_DANGER_SOFT,
   },
   appHeaderActions: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 4,
-    position: 'absolute',
-    right: HORIZONTAL_PADDING,
-    top: Platform.OS === 'android' ? 0 : 4,
+    flexShrink: 0,
+    gap: 6,
   },
   appHeaderActionButton: {
     alignItems: 'center',
@@ -30658,10 +30759,8 @@ const styles = StyleSheet.create({
   appHeaderSelectActions: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 4,
-    position: 'absolute',
-    right: HORIZONTAL_PADDING - 4,
-    top: Platform.OS === 'android' ? 0 : 4,
+    flexShrink: 0,
+    gap: 6,
   },
   appHeaderSettingsButtonActive: {
     backgroundColor: THEME_ACCENT_SOFT,
@@ -30680,15 +30779,15 @@ const styles = StyleSheet.create({
     borderColor: THEME_BORDER,
     borderRadius: CARD_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
-    elevation: 3,
+    elevation: 2,
     overflow: 'hidden',
     paddingBottom: 13,
-    paddingHorizontal: 16,
+    paddingHorizontal: 15,
     paddingTop: 13,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.08,
-    shadowRadius: 10,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
     width: '100%',
   },
   activePresetPreviewCardSelected: {
@@ -30696,41 +30795,47 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   activePresetPreviewHeading: {
-    alignItems: 'flex-start',
+    alignItems: 'center',
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
   },
   activePresetPreviewTitle: {
     color: THEME_TEXT,
     flex: 1,
-    fontSize: 16,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 15.5,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: -0.1,
-    lineHeight: 21,
+    includeFontPadding: false,
+    letterSpacing: -0.15,
+    lineHeight: 20,
     minWidth: 0,
   },
   activePresetSearchScopeBadge: {
     alignItems: 'center',
     backgroundColor: THEME_ACCENT_SOFT,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_PILL,
     flexDirection: 'row',
     flexShrink: 0,
     gap: 4,
     minHeight: 22,
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
   },
   activePresetSearchScopeText: {
     color: NAV_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 11,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 15,
   },
   activePresetPreviewCount: {
     color: THEME_TEXT_SECONDARY,
     flexShrink: 0,
-    fontSize: 11,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 11.5,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 16,
   },
   activePresetPropertyList: {
@@ -30741,56 +30846,58 @@ const styles = StyleSheet.create({
   },
   activePresetPropertyChip: {
     alignItems: 'center',
-    alignSelf: 'stretch',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_PILL,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    gap: 4,
-    minHeight: 30,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    width: '100%',
+    gap: 5,
+    maxWidth: '100%',
+    minHeight: 28,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   activePresetPropertyChipEnabled: {
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#C8D6FF',
+    borderColor: THEME_ACCENT_BORDER,
   },
   activePresetPropertyChipDisabled: {
-    backgroundColor: '#F8F8F8',
-    borderColor: '#D7D9DD',
+    backgroundColor: THEME_SURFACE_MUTED,
+    borderColor: THEME_BORDER,
   },
   activePresetPropertyChipAvoided: {
-    backgroundColor: '#FFF1F0',
-    borderColor: '#F0B6B1',
+    backgroundColor: THEME_DANGER_SOFT,
+    borderColor: THEME_DANGER_BORDER,
   },
   activePresetPropertyChipPressed: {
-    opacity: 0.7,
+    opacity: 0.72,
     transform: [{ scale: 0.98 }],
   },
   activePresetPropertyChipAll: {
     alignItems: 'center',
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#C8D6FF',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderColor: THEME_ACCENT_BORDER,
+    borderRadius: RADIUS_PILL,
     borderWidth: StyleSheet.hairlineWidth,
     justifyContent: 'center',
-    minHeight: 30,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    width: '100%',
+    minHeight: 28,
+    paddingHorizontal: 11,
+    paddingVertical: 4,
   },
   activePresetPropertyQualifier: {
     color: NAV_ACCENT,
-    fontSize: 9,
-    fontWeight: FONT_SEMIBOLD,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 9.5,
+    fontWeight: FONT_BOLD,
+    includeFontPadding: false,
     lineHeight: 12,
     textTransform: 'uppercase',
   },
   activePresetPropertyText: {
     color: NAV_ACCENT,
-    flex: 1,
+    flexShrink: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 16,
     minWidth: 0,
   },
@@ -30808,33 +30915,34 @@ const styles = StyleSheet.create({
   },
   activePresetSectionChip: {
     alignItems: 'center',
-    alignSelf: 'stretch',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_PILL,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    gap: 4,
-    minHeight: 30,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    width: '100%',
+    gap: 5,
+    maxWidth: '100%',
+    minHeight: 28,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   activePresetSectionChipEnabled: {
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#C8D6FF',
+    borderColor: THEME_ACCENT_BORDER,
   },
   activePresetSectionChipDisabled: {
-    backgroundColor: '#F8F8F8',
-    borderColor: '#D7D9DD',
+    backgroundColor: THEME_SURFACE_MUTED,
+    borderColor: THEME_BORDER,
   },
   activePresetSectionChipPressed: {
-    opacity: 0.7,
+    opacity: 0.72,
     transform: [{ scale: 0.98 }],
   },
   activePresetSectionText: {
     color: NAV_ACCENT,
-    flex: 1,
+    flexShrink: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 16,
     minWidth: 0,
   },
@@ -30844,36 +30952,36 @@ const styles = StyleSheet.create({
   headerSearchRow: {
     backgroundColor: 'transparent',
     height: HEADER_SEARCH_ROW_HEIGHT,
-    paddingBottom: 14,
+    paddingBottom: 12,
     paddingHorizontal: HORIZONTAL_PADDING,
     paddingTop: 6,
   },
   headerSearchRowFiltered: {
-    height: 95,
+    height: 92,
     paddingBottom: 10,
     paddingTop: 4,
   },
   searchQuickFilterChipScroll: {
     flexGrow: 0,
-    marginBottom: 5,
-    maxHeight: 26,
+    marginBottom: 6,
+    maxHeight: 28,
   },
   searchQuickFilterChipList: {
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     paddingHorizontal: 1,
   },
   searchQuickFilterChip: {
     alignItems: 'center',
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#CAD6F6',
-    borderRadius: 3,
+    borderColor: THEME_ACCENT_BORDER,
+    borderRadius: RADIUS_PILL,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    gap: 3,
-    height: 25,
+    gap: 4,
+    height: 26,
     maxWidth: 180,
-    paddingHorizontal: 7,
+    paddingHorizontal: 9,
   },
   searchQuickFilterChipPressed: {
     opacity: 0.68,
@@ -30881,9 +30989,11 @@ const styles = StyleSheet.create({
   searchQuickFilterChipText: {
     color: NAV_ACCENT,
     flexShrink: 1,
-    fontSize: 11,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 11.5,
     fontWeight: FONT_MEDIUM,
-    lineHeight: 14,
+    includeFontPadding: false,
+    lineHeight: 15,
   },
   navSearchIcon: {
     marginRight: 8,
@@ -30893,7 +31003,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     justifyContent: 'flex-end',
     left: 0,
-    paddingBottom: BOTTOM_NAV_RESERVED_HEIGHT + 10,
+    paddingBottom: BOTTOM_NAV_RESERVED_HEIGHT + 12,
     position: 'absolute',
     right: 0,
     top: 0,
@@ -30903,42 +31013,43 @@ const styles = StyleSheet.create({
   todoUndoButton: {
     alignItems: 'center',
     backgroundColor: NAV_ACCENT,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_PILL,
     flexDirection: 'row',
     gap: 7,
     minHeight: 42,
-    minWidth: 112,
+    minWidth: 116,
     justifyContent: 'center',
     paddingHorizontal: 18,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
-    shadowRadius: 10,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
     elevation: 12,
   },
   todoUndoButtonPressed: {
-    opacity: 0.82,
-    transform: [{ scale: 0.99 }],
+    opacity: 0.84,
+    transform: [{ scale: 0.98 }],
   },
   todoUndoButtonText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: 0,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   bottomNav: {
     alignItems: 'stretch',
-    backgroundColor: '#FFFFFF',
-    borderTopColor: '#EAECF0',
+    backgroundColor: THEME_CARD,
+    borderTopColor: THEME_BORDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'column',
     height: BOTTOM_NAV_RESERVED_HEIGHT,
     justifyContent: 'flex-start',
     paddingBottom: 0,
     paddingTop: 0,
-    shadowColor: '#000000',
-    shadowOpacity: 0.05,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: -2 },
     elevation: 8,
@@ -30952,7 +31063,7 @@ const styles = StyleSheet.create({
     shadowRadius: 0,
   },
   bottomNavPresetSwipeArmed: {
-    borderTopColor: '#D14A42',
+    borderTopColor: NAV_ACCENT,
     borderTopWidth: 2,
   },
   bottomNavPrimary: {
@@ -30962,8 +31073,8 @@ const styles = StyleSheet.create({
     justifyContent: 'space-around',
   },
   bottomNavSeparator: {
-    backgroundColor: '#E6E9EE',
-    height: 1,
+    backgroundColor: THEME_DIVIDER,
+    height: StyleSheet.hairlineWidth,
     left: HORIZONTAL_PADDING,
     position: 'absolute',
     right: HORIZONTAL_PADDING,
@@ -30977,9 +31088,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingTop: 0,
   },
-  bottomNavAddIcon: {
-    transform: [{ translateY: -3 }],
-  },
+  bottomNavAddIcon: {},
   bottomNavItemDisabled: {
     opacity: 0.42,
   },
@@ -30988,36 +31097,36 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.92 }],
   },
   searchBox: {
-    height: 50,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    height: 46,
+    borderRadius: 13,
     backgroundColor: THEME_CARD,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: THEME_BORDER,
     alignItems: 'center',
     flexDirection: 'row',
-    paddingHorizontal: 16,
-    shadowColor: '#000000',
+    paddingHorizontal: 14,
+    shadowColor: '#0F172A',
     shadowOpacity: 0.025,
-    shadowRadius: 4,
+    shadowRadius: 6,
     shadowOffset: { width: 0, height: 1 },
     elevation: 1,
   },
   searchInput: {
     flex: 1,
     color: THEME_TEXT,
-    fontSize: 16,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 15.5,
     fontWeight: FONT_REGULAR,
-    height: 50,
+    height: 46,
+    includeFontPadding: false,
     letterSpacing: 0,
     minWidth: 0,
     paddingVertical: 0,
   },
   searchModeToggle: {
     alignItems: 'center',
-    backgroundColor: THEME_BG,
-    borderColor: THEME_BORDER,
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: RADIUS_SM,
     flexDirection: 'row',
     marginLeft: 8,
     overflow: 'hidden',
@@ -31025,7 +31134,7 @@ const styles = StyleSheet.create({
   },
   searchModeToggleButton: {
     alignItems: 'center',
-    borderRadius: 3,
+    borderRadius: 6,
     height: 28,
     justifyContent: 'center',
     width: 30,
@@ -31093,12 +31202,12 @@ const styles = StyleSheet.create({
     width: 34,
   },
   routineNotificationSwipeShell: {
-    borderRadius: 4,
-    marginLeft: 20,
+    borderRadius: CARD_BORDER_RADIUS,
+    marginLeft: 12,
     overflow: 'hidden',
   },
   routineNotificationSwipeActions: {
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     width: NOTIFICATION_LOG_SWIPE_DELETE_WIDTH,
   },
   routineNotificationSwipeDeleteContainer: {
@@ -31109,11 +31218,12 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 4,
     justifyContent: 'center',
-    minHeight: 64,
+    minHeight: 62,
     width: NOTIFICATION_LOG_SWIPE_DELETE_WIDTH,
   },
   routineNotificationSwipeDeleteText: {
     color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_MEDIUM,
   },
@@ -31121,15 +31231,15 @@ const styles = StyleSheet.create({
     alignItems: 'stretch',
     backgroundColor: THEME_CARD,
     borderColor: THEME_BORDER,
-    borderRadius: 4,
+    borderRadius: CARD_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
-    minHeight: 64,
+    minHeight: 62,
     overflow: 'hidden',
   },
   routineNotificationRowFocused: {
     borderColor: THEME_ACCENT,
-    borderWidth: 2,
+    borderWidth: 1.5,
   },
   routineNotificationRowMain: {
     alignItems: 'center',
@@ -31137,8 +31247,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 11,
     minWidth: 0,
-    paddingHorizontal: 12,
-    paddingVertical: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
   },
   routineNotificationIconWrap: {
     alignItems: 'center',
@@ -31160,19 +31270,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     alignSelf: 'center',
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: 'rgba(76, 120, 255, 0.36)',
     borderRadius: 17,
-    borderWidth: StyleSheet.hairlineWidth,
-    height: 34,
+    height: 32,
     justifyContent: 'center',
     marginRight: 6,
     minWidth: 42,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
   },
   routineNotificationIntervalText: {
     color: THEME_ACCENT,
-    fontSize: 13,
-    fontWeight: '700',
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
+    fontWeight: FONT_BOLD,
     includeFontPadding: false,
     lineHeight: 16,
     textAlign: 'center',
@@ -31191,13 +31300,14 @@ const styles = StyleSheet.create({
     borderRadius: CARD_BORDER_RADIUS,
     borderStyle: 'dashed',
     borderWidth: StyleSheet.hairlineWidth,
-    minHeight: 64,
-    marginLeft: 20,
+    minHeight: 62,
+    marginLeft: 12,
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
   routineNotificationEmptyText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     lineHeight: 18,
     textAlign: 'center',
@@ -31221,10 +31331,8 @@ const styles = StyleSheet.create({
   },
   notificationClearButton: {
     alignItems: 'center',
-    backgroundColor: '#FCEDEC',
-    borderColor: '#F3D3D0',
+    backgroundColor: THEME_DANGER_SOFT,
     borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 7,
     minHeight: 36,
@@ -31238,11 +31346,13 @@ const styles = StyleSheet.create({
   },
   notificationClearButtonText: {
     color: THEME_DANGER,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
   notificationListContent: {
-    gap: 12,
+    gap: 10,
     paddingBottom: BOTTOM_NAV_RESERVED_HEIGHT + 16,
     paddingHorizontal: HORIZONTAL_PADDING,
     paddingTop: 12,
@@ -31260,9 +31370,9 @@ const styles = StyleSheet.create({
   },
   notificationEmptyTitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_MEDIUM,
-    letterSpacing: 0,
     lineHeight: 20,
     textAlign: 'center',
   },
@@ -31271,8 +31381,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     justifyContent: 'space-between',
-    minHeight: 48,
-    marginLeft: 20,
+    minHeight: 46,
+    marginLeft: 12,
     marginTop: 8,
     paddingHorizontal: 4,
     paddingTop: 4,
@@ -31284,29 +31394,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     justifyContent: 'space-between',
-    minHeight: 48,
+    minHeight: 46,
   },
   notificationSectionHeaderPressed: {
     backgroundColor: THEME_ACCENT_SOFT,
   },
   notificationSectionTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 17,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: -0.1,
+    includeFontPadding: false,
+    letterSpacing: -0.15,
     lineHeight: 22,
   },
   notificationSubsectionTitle: {
     color: THEME_TEXT_SECONDARY,
     flexShrink: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_MEDIUM,
     lineHeight: 20,
   },
   notificationSectionCount: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 18,
     minWidth: 24,
     textAlign: 'right',
@@ -31317,12 +31432,12 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   notificationLogSwipeShell: {
-    borderRadius: 4,
-    marginLeft: 40,
+    borderRadius: CARD_BORDER_RADIUS,
+    marginLeft: 24,
     overflow: 'hidden',
   },
   notificationLogSwipeContainer: {
-    borderRadius: 4,
+    borderRadius: CARD_BORDER_RADIUS,
     overflow: 'hidden',
   },
   notificationLogSwipeChildren: {
@@ -31330,36 +31445,36 @@ const styles = StyleSheet.create({
   },
   notificationLogSwipeActions: {
     alignItems: 'center',
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    minHeight: 72,
+    minHeight: 70,
     width: NOTIFICATION_LOG_SWIPE_DELETE_WIDTH,
   },
   notificationLogSwipeDelete: {
     alignItems: 'center',
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
     justifyContent: 'center',
-    minHeight: 72,
+    minHeight: 70,
     width: NOTIFICATION_LOG_SWIPE_DELETE_WIDTH,
   },
   notificationLogRow: {
     alignItems: 'center',
     backgroundColor: THEME_CARD,
     borderColor: THEME_BORDER,
-    borderRadius: 4,
+    borderRadius: CARD_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 12,
-    minHeight: 72,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    minHeight: 70,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
   notificationLogRowDaily: {
-    backgroundColor: '#F1F6FF',
+    backgroundColor: '#F3F7FF',
   },
   notificationLogRowOneTime: {
-    backgroundColor: '#FFF8ED',
+    backgroundColor: '#FFF9F0',
   },
   notificationLogRowPressed: {
     opacity: 0.72,
@@ -31379,26 +31494,26 @@ const styles = StyleSheet.create({
   },
   notificationLogTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_SEMIBOLD,
     includeFontPadding: false,
-    letterSpacing: 0,
     lineHeight: 20,
   },
   notificationLogSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     includeFontPadding: false,
-    letterSpacing: 0,
     lineHeight: 17,
     marginTop: 2,
   },
   notificationLogBody: {
-    color: THEME_TEXT,
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0,
     lineHeight: 18,
     marginTop: 4,
   },
@@ -31414,7 +31529,7 @@ const styles = StyleSheet.create({
   },
   listMenuBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(34, 28, 24, 0.14)',
+    backgroundColor: 'rgba(15, 23, 42, 0.16)',
   },
   createDrawerModalRoot: {
     flex: 1,
@@ -31444,22 +31559,23 @@ const styles = StyleSheet.create({
     top: 0,
   },
   createDrawer: {
-    borderTopLeftRadius: CARD_BORDER_RADIUS,
-    borderTopRightRadius: CARD_BORDER_RADIUS,
-    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: RADIUS_SHEET,
+    borderTopRightRadius: RADIUS_SHEET,
+    backgroundColor: THEME_CARD,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E4DDD4',
+    borderColor: THEME_BORDER,
     paddingHorizontal: 20,
+    paddingTop: 6,
     paddingBottom: Platform.OS === 'android' ? 24 : 22,
-    shadowColor: '#000000',
-    shadowOpacity: 0.14,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.12,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: -8 },
     elevation: 10,
   },
   createDrawerPrompt: {
-    borderTopLeftRadius: CARD_BORDER_RADIUS,
-    borderTopRightRadius: CARD_BORDER_RADIUS,
+    borderTopLeftRadius: RADIUS_SHEET,
+    borderTopRightRadius: RADIUS_SHEET,
     paddingBottom: Platform.OS === 'android' ? 12 : 10,
   },
   createDrawerExpanded: {
@@ -31501,7 +31617,8 @@ const styles = StyleSheet.create({
   createDrawerTitleInput: {
     color: THEME_TEXT,
     flex: 1,
-    fontWeight: FONT_REGULAR,
+    fontFamily: APP_FONT_FAMILY,
+    fontWeight: FONT_MEDIUM,
     minHeight: CREATE_DRAWER_MIN_FIELD_HEIGHT,
     minWidth: 0,
     paddingHorizontal: 0,
@@ -31512,13 +31629,14 @@ const styles = StyleSheet.create({
     minHeight: 0,
   },
   createDrawerContentSection: {
-    borderTopColor: '#ECE9E4',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: 6,
     paddingTop: 4,
   },
   createDrawerContentInput: {
-    color: '#3A332E',
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
     fontWeight: FONT_REGULAR,
     paddingHorizontal: 0,
     paddingTop: 8,
@@ -31533,31 +31651,30 @@ const styles = StyleSheet.create({
     flexGrow: 1,
   },
   createDrawerInitialContentText: {
-    color: '#3A332E',
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
     fontWeight: FONT_REGULAR,
   },
   createDrawerInitialContentPlaceholder: {
-    color: '#B5ADA5',
+    color: THEME_TEXT_TERTIARY,
   },
   createCommandPalette: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME_CARD,
     overflow: 'hidden',
     zIndex: 5,
   },
   createCommandPaletteClose: {
     alignItems: 'center',
-    backgroundColor: '#F1F4FA',
-    borderColor: '#E1E6F0',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     height: 40,
     justifyContent: 'center',
     width: '100%',
   },
   createCommandPaletteFooter: {
     alignItems: 'stretch',
-    borderTopColor: '#EEF0F4',
+    borderTopColor: THEME_DIVIDER,
     borderTopWidth: StyleSheet.hairlineWidth,
     minHeight: 52,
     paddingBottom: 4,
@@ -31566,10 +31683,8 @@ const styles = StyleSheet.create({
   },
   createCommandPaletteSearchRow: {
     alignItems: 'center',
-    backgroundColor: '#F1F4FA',
-    borderColor: '#E1E6F0',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 8,
     marginBottom: 8,
@@ -31581,6 +31696,7 @@ const styles = StyleSheet.create({
   createCommandPaletteSearchInput: {
     color: THEME_TEXT,
     flex: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_REGULAR,
     minWidth: 0,
@@ -31598,50 +31714,56 @@ const styles = StyleSheet.create({
   },
   createCommandPaletteShortcut: {
     alignItems: 'center',
-    borderColor: '#E1E6F0',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_PILL,
     borderWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     gap: 5,
-    minHeight: 34,
-    paddingHorizontal: 9,
+    minHeight: 32,
+    paddingHorizontal: 10,
   },
   createCommandPaletteShortcutSelected: {
     backgroundColor: THEME_ACCENT_SOFT,
     borderColor: THEME_ACCENT,
   },
   createCommandPaletteShortcutKey: {
-    color: '#777E89',
-    fontSize: 10,
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 10.5,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 13,
   },
   createCommandPaletteShortcutKeySelected: {
     color: THEME_ACCENT,
   },
   createCommandPaletteShortcutLabel: {
-    color: '#555B65',
+    color: THEME_TEXT_BODY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 16,
   },
   createCommandPaletteShortcutLabelSelected: {
     color: THEME_ACCENT,
   },
   createCommandPaletteSpaceKey: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#D9DEE8',
-    borderRadius: 3,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: 6,
     borderWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 7,
     paddingVertical: 4,
   },
   createCommandPaletteSpaceKeyText: {
-    color: '#7A808A',
-    fontSize: 9,
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 9.5,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: 0.7,
-    lineHeight: 11,
+    includeFontPadding: false,
+    letterSpacing: 0.6,
+    lineHeight: 12,
   },
   createCommandPaletteResults: {
     paddingBottom: 10,
@@ -31659,36 +31781,37 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     minHeight: CREATE_COMMAND_PALETTE_ROW_HEIGHT,
-    paddingHorizontal: 9,
+    paddingHorizontal: 10,
   },
   createCommandPaletteRowFocused: {
     backgroundColor: THEME_ACCENT_SOFT,
     borderColor: THEME_ACCENT,
   },
   createCommandPaletteRowSelected: {
-    backgroundColor: '#F6F4FF',
-    borderColor: '#D9D1FA',
+    backgroundColor: '#F5F7FF',
+    borderColor: THEME_ACCENT_BORDER,
   },
   createCommandPaletteRowPressed: {
-    backgroundColor: '#EDEFF5',
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   createCommandPaletteRowIcon: {
     alignItems: 'center',
-    backgroundColor: '#F0F2F6',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: RADIUS_SM,
     height: 34,
     justifyContent: 'center',
     width: 34,
   },
   createCommandPaletteRowIconFocused: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME_CARD,
   },
   createCommandPaletteRowIconSelected: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME_CARD,
   },
   createCommandPaletteRowLabel: {
-    color: '#282C33',
+    color: THEME_TEXT,
     flex: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
@@ -31696,16 +31819,18 @@ const styles = StyleSheet.create({
   },
   createCommandPaletteRowLabelFocused: {
     color: THEME_ACCENT,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
   },
   createCommandPaletteRowLabelSelected: {
     color: THEME_ACCENT,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
   },
   createCommandPaletteRowGroup: {
-    color: '#91969E',
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 10,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     letterSpacing: 0.6,
     lineHeight: 13,
     textTransform: 'uppercase',
@@ -31722,14 +31847,16 @@ const styles = StyleSheet.create({
   },
   createCommandPaletteEmptyTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
     lineHeight: 19,
     marginTop: 7,
   },
   createCommandPaletteEmptyText: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 12,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
     fontWeight: FONT_REGULAR,
     lineHeight: 17,
     marginTop: 2,
@@ -31744,9 +31871,9 @@ const styles = StyleSheet.create({
   },
   createDrawerPickerEmptyText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0,
     lineHeight: 19,
     paddingHorizontal: 12,
     paddingVertical: 14,
@@ -31782,30 +31909,33 @@ const styles = StyleSheet.create({
     backgroundColor: THEME_ACCENT_SOFT,
   },
   createDrawerPickerRowPressed: {
-    backgroundColor: THEME_BG,
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   createDrawerPickerRowText: {
-    color: '#2A2520',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   createDrawerPickerRowTextSelected: {
     color: THEME_ACCENT,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
   },
   createDrawerPickerCloseButton: {
     alignItems: 'center',
-    backgroundColor: '#F1F3F5',
+    backgroundColor: THEME_SURFACE_SUBTLE,
     borderRadius: CONTROL_BORDER_RADIUS,
     justifyContent: 'center',
-    minHeight: 46,
+    marginTop: 4,
+    minHeight: 44,
     width: '100%',
   },
   createDrawerToolbar: {
     alignItems: 'center',
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#F0E9E1',
+    borderTopColor: THEME_DIVIDER,
     flexDirection: 'row',
     gap: 6,
     marginTop: 10,
@@ -31835,7 +31965,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   createDrawerToolbarButtonPressed: {
-    backgroundColor: '#F3EEE7',
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   createDrawerToolbarButtonActive: {
     backgroundColor: THEME_ACCENT_SOFT,
@@ -31863,121 +31993,118 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   listMenu: {
-    borderRadius: CARD_BORDER_RADIUS,
-    backgroundColor: '#FFFFFF',
+    borderRadius: RADIUS_XL,
+    backgroundColor: THEME_CARD,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E4DDD4',
+    borderColor: THEME_BORDER,
     overflow: 'hidden',
-    paddingHorizontal: 8,
+    paddingHorizontal: 10,
     paddingBottom: 10,
-    shadowColor: '#000000',
-    shadowOpacity: 0.1,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.11,
     shadowRadius: 24,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 6,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 8,
   },
   listMenuBody: {
     flex: 1,
     minHeight: 0,
   },
   menuDragHandle: {
-    alignItems: 'center',
+    alignItems: 'stretch',
     justifyContent: 'center',
-    minHeight: 58,
+    minHeight: 32,
     paddingBottom: 6,
-    paddingTop: 8,
-    position: 'relative',
+    paddingTop: 10,
   },
   menuDragPill: {
-    backgroundColor: '#D8D0C8',
-    borderRadius: 999,
-    height: 5,
-    width: 42,
+    alignSelf: 'center',
+    backgroundColor: '#CBD5E1',
+    borderRadius: RADIUS_PILL,
+    height: 4,
+    width: 38,
+  },
+  menuHeaderToolbar: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    justifyContent: 'space-between',
+    marginTop: 8,
+    minHeight: 34,
+    paddingHorizontal: 6,
+  },
+  menuHeaderToolbarLeading: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    minWidth: 0,
+  },
+  menuHeaderToolbarActions: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 0,
+    gap: 6,
+  },
+  listMenuHeaderActionPill: {
+    alignItems: 'center',
+    backgroundColor: THEME_ACCENT_SOFT,
+    borderRadius: 17,
+    height: 34,
+    justifyContent: 'center',
+    width: 34,
   },
   listMenuOwnerBadge: {
     alignItems: 'center',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_PILL,
     flexDirection: 'row',
     gap: 5,
-    marginTop: 10,
-    maxWidth: '72%',
-    minHeight: 26,
-    paddingHorizontal: 10,
+    maxWidth: '100%',
+    minHeight: 28,
+    paddingHorizontal: 11,
   },
   listMenuOwnerBadgeItems: {
-    backgroundColor: '#FFF2DA',
-    borderColor: '#E8C78E',
+    backgroundColor: '#FFF4E0',
+    borderColor: '#F3D49B',
     borderWidth: StyleSheet.hairlineWidth,
   },
   listMenuOwnerBadgePresets: {
     backgroundColor: THEME_ACCENT_SOFT,
-    borderColor: '#CADDD5',
+    borderColor: THEME_ACCENT_BORDER,
     borderWidth: StyleSheet.hairlineWidth,
   },
   listMenuOwnerBadgeText: {
     color: THEME_ACCENT,
     flexShrink: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 16,
-    letterSpacing: 0.1,
   },
   listMenuOwnerBadgeTextItems: {
-    color: '#7A4E1D',
-  },
-  listMenuEditingItemIcon: {
-    alignItems: 'center',
-    height: 34,
-    justifyContent: 'center',
-    position: 'absolute',
-    right: 4,
-    top: 3,
-    width: 34,
-  },
-  listMenuHeaderSaveButton: {
-    alignItems: 'center',
-    borderRadius: CONTROL_BORDER_RADIUS,
-    height: 34,
-    justifyContent: 'center',
-    position: 'absolute',
-    right: 4,
-    top: 3,
-    width: 34,
-  },
-  listMenuHeaderUndoButton: {
-    alignItems: 'center',
-    borderRadius: CONTROL_BORDER_RADIUS,
-    height: 34,
-    justifyContent: 'center',
-    position: 'absolute',
-    right: 4,
-    top: 3,
-    width: 34,
-  },
-  listMenuHeaderUndoButtonWithSave: {
-    right: 40,
+    color: '#9A5B13',
   },
   listMenuFooterButton: {
-    minHeight: 50,
+    minHeight: 48,
     borderRadius: CONTROL_BORDER_RADIUS,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E8E2DA',
+    borderTopColor: THEME_DIVIDER,
     alignItems: 'center',
     flexDirection: 'row',
-    marginTop: 8,
+    marginTop: 6,
     paddingHorizontal: 16,
   },
   listMenuCreateListButton: {
     alignItems: 'center',
-    backgroundColor: '#F4F8F6',
-    borderColor: '#CFE0D8',
+    backgroundColor: THEME_SURFACE_MUTED,
+    borderColor: THEME_BORDER,
     borderRadius: CONTROL_BORDER_RADIUS,
     borderStyle: 'dashed',
     borderWidth: 1,
     flexDirection: 'row',
     marginHorizontal: 4,
     marginTop: 10,
-    minHeight: 58,
+    minHeight: 56,
     paddingHorizontal: 12,
   },
   listMenuCreateListButtonPressed: {
@@ -31986,10 +32113,8 @@ const styles = StyleSheet.create({
   },
   listMenuCreateListIcon: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#D8E6E0',
-    borderRadius: CONTROL_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: THEME_ACCENT_SOFT,
+    borderRadius: RADIUS_SM,
     height: 36,
     justifyContent: 'center',
     width: 36,
@@ -32001,20 +32126,23 @@ const styles = StyleSheet.create({
   },
   listMenuCreateListTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 19,
   },
   listMenuCreateListSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
     marginTop: 1,
   },
   listMenuTodoSummary: {
-    backgroundColor: '#F8F9FB',
-    borderColor: '#E7E9ED',
+    backgroundColor: THEME_SURFACE_MUTED,
+    borderColor: THEME_BORDER,
     borderRadius: CARD_BORDER_RADIUS,
     borderWidth: StyleSheet.hairlineWidth,
     marginHorizontal: 4,
@@ -32025,8 +32153,10 @@ const styles = StyleSheet.create({
   },
   listMenuTodoSummaryLabel: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 11,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     letterSpacing: 0.2,
     lineHeight: 14,
   },
@@ -32036,8 +32166,10 @@ const styles = StyleSheet.create({
   },
   listMenuShortcutSectionLabel: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 11,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     letterSpacing: 0.2,
     lineHeight: 14,
     paddingBottom: 4,
@@ -32045,7 +32177,7 @@ const styles = StyleSheet.create({
   },
   listMenuShortcutRow: {
     alignItems: 'center',
-    borderBottomColor: '#F2EBE3',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderRadius: CONTROL_BORDER_RADIUS,
     flexDirection: 'row',
@@ -32062,49 +32194,54 @@ const styles = StyleSheet.create({
   },
   listMenuShortcutCategory: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
   },
   listMenuBackIcon: {
     color: THEME_ACCENT,
-    fontSize: 24,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 22,
     fontWeight: FONT_REGULAR,
-    lineHeight: 26,
+    includeFontPadding: false,
+    lineHeight: 24,
     marginRight: 8,
   },
   listMenuBackText: {
-    color: '#2A2520',
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   listMenuList: {
     flex: 1,
   },
   listMenuRow: {
     height: LIST_MENU_ROW_HEIGHT,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_SM,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F2EBE3',
+    borderBottomColor: THEME_DIVIDER,
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
   },
   listMenuRowIndented: {
-    paddingLeft: 28,
+    paddingLeft: 26,
   },
   listMenuSubsectionMarker: {
-    color: '#B4AAA0',
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
     lineHeight: 18,
     width: 16,
   },
   listMenuRowTitleSubsection: {
-    color: '#5C554E',
+    color: THEME_TEXT_SECONDARY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
   },
@@ -32125,14 +32262,14 @@ const styles = StyleSheet.create({
     paddingRight: 42,
   },
   listMenuRowPressed: {
-    backgroundColor: '#F5F2ED',
+    backgroundColor: THEME_SURFACE_SUBTLE,
   },
   listMenuRowSelected: {
     backgroundColor: THEME_ACCENT_SOFT,
   },
   listMenuRowAvoided: {
-    backgroundColor: '#FDECEC',
-    borderBottomColor: '#F4C8C8',
+    backgroundColor: THEME_DANGER_SOFT,
+    borderBottomColor: THEME_DANGER_BORDER,
   },
   clearFiltersRow: {
     marginTop: 2,
@@ -32141,36 +32278,40 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   clearFiltersText: {
-    color: '#8F4D46',
-    fontSize: 15,
-    fontWeight: FONT_REGULAR,
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   listMenuDangerText: {
-    color: '#A13E37',
-    fontSize: 15,
-    fontWeight: FONT_REGULAR,
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   listMenuDangerCount: {
-    color: '#A13E37',
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 16,
-    letterSpacing: 0.2,
   },
   filterTypeText: {
-    color: '#A79F96',
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 16,
-    letterSpacing: 0.1,
     textTransform: 'capitalize',
   },
   filterTypeTextNoColor: {
-    color: '#8F877F',
+    color: THEME_TEXT_SECONDARY,
   },
   filterTypeTextAvoided: {
     color: THEME_DANGER,
@@ -32180,10 +32321,11 @@ const styles = StyleSheet.create({
   },
   listMenuValueText: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 12,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 16,
-    letterSpacing: 0.1,
   },
   menuEmptyState: {
     height: LIST_MENU_ROW_HEIGHT * 2,
@@ -32191,10 +32333,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   menuEmptyText: {
-    color: '#8F877F',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0,
   },
   listMenuRowTextWrap: {
     flex: 1,
@@ -32211,27 +32353,29 @@ const styles = StyleSheet.create({
   },
   listMenuRowSummary: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
     lineHeight: 16,
-    letterSpacing: 0.1,
     marginTop: 2,
   },
   listMenuApplyText: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
     marginLeft: 10,
   },
   listMenuPresetSwipeShell: {
     height: LIST_MENU_ROW_HEIGHT,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_SM,
     overflow: 'visible',
   },
   listMenuPresetSwipeContainer: {
     height: LIST_MENU_ROW_HEIGHT,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_SM,
     overflow: 'visible',
   },
   listMenuPresetSwipeChildren: {
@@ -32239,18 +32383,18 @@ const styles = StyleSheet.create({
   },
   listMenuPresetRow: {
     height: LIST_MENU_ROW_HEIGHT,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_SM,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F2EBE3',
+    borderBottomColor: THEME_DIVIDER,
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 14,
+    backgroundColor: THEME_CARD,
   },
   listMenuPresetSectionRow: {
-    backgroundColor: THEME_BG,
-    paddingLeft: 28,
+    backgroundColor: THEME_SURFACE_MUTED,
+    paddingLeft: 26,
   },
   listMenuPresetMainPress: {
     flex: 1,
@@ -32267,20 +32411,21 @@ const styles = StyleSheet.create({
   },
   listMenuPresetIconAction: {
     alignItems: 'center',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_SM,
     height: 34,
     justifyContent: 'center',
     width: 34,
   },
   listMenuPresetActionButton: {
     alignItems: 'center',
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_SM,
     minHeight: 34,
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
   listMenuPresetSectionTitle: {
-    color: '#5C554E',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
   },
   listMenuPresetSwipeActions: {
@@ -32289,16 +32434,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-end',
     alignItems: 'center',
-    backgroundColor: '#CF413A',
-    borderTopRightRadius: CONTROL_BORDER_RADIUS,
-    borderBottomRightRadius: CONTROL_BORDER_RADIUS,
+    backgroundColor: THEME_DANGER,
+    borderTopRightRadius: RADIUS_SM,
+    borderBottomRightRadius: RADIUS_SM,
   },
   listMenuPresetSwipeDelete: {
     width: PRESET_SWIPE_DELETE_WIDTH,
     height: LIST_MENU_ROW_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#CF413A',
+    backgroundColor: THEME_DANGER,
   },
   listMenuColorDot: {
     width: 9,
@@ -32309,26 +32454,31 @@ const styles = StyleSheet.create({
   listMenuColorDotNoColor: {
     backgroundColor: 'transparent',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#A79F96',
+    borderColor: THEME_TEXT_TERTIARY,
   },
   listMenuRowTitle: {
-    color: '#2A2520',
+    color: THEME_TEXT,
     flexShrink: 1,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 20,
-    letterSpacing: 0.1,
   },
   listMenuArrow: {
-    color: '#9B9289',
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 20,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   listMenuCheck: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 16,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
     marginLeft: 12,
   },
@@ -32336,11 +32486,11 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     maxWidth: '52%',
     height: 36,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: RADIUS_SM,
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'flex-end',
-    gap: 12,
+    gap: 10,
     marginLeft: 8,
     paddingLeft: 4,
     paddingRight: 4,
@@ -32348,31 +32498,33 @@ const styles = StyleSheet.create({
   listMenuClearButton: {
     width: 34,
     height: 34,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
   listMenuClearButtonOverlay: {
     position: 'absolute',
-    right: 16,
+    right: 14,
     top: (LIST_MENU_ROW_HEIGHT - 34) / 2,
   },
   listMenuClearButtonPressed: {
-    backgroundColor: '#F5EBE8',
+    backgroundColor: THEME_DANGER_SOFT,
   },
   listMenuClearButtonText: {
-    color: '#A35D55',
+    color: THEME_DANGER_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 18,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   listMenuClearButtonTextNoColor: {
-    color: '#8F877F',
+    color: THEME_TEXT_SECONDARY,
   },
   listMenuArrowButton: {
     width: 34,
     height: 34,
-    borderRadius: CONTROL_BORDER_RADIUS,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -32380,11 +32532,12 @@ const styles = StyleSheet.create({
     backgroundColor: THEME_ACCENT_SOFT,
   },
   listMenuChildCount: {
-    color: '#B5ADA5',
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 16,
-    letterSpacing: 0.2,
   },
   listContent: {
     paddingHorizontal: HORIZONTAL_PADDING,
@@ -32412,11 +32565,11 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     backgroundColor: THEME_CARD,
     borderRadius: CARD_BORDER_RADIUS,
-    shadowColor: '#000000',
+    shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 2,
+    shadowOpacity: 0.04,
+    shadowRadius: 8,
+    elevation: 1,
     width: '100%',
   },
   todoSectionCardShadowExpanded: {
@@ -32437,14 +32590,14 @@ const styles = StyleSheet.create({
   todoSectionCardExpanded: {
     borderBottomLeftRadius: 0,
     borderBottomRightRadius: 0,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: 0,
   },
   todoSectionGroupedShell: {
     backgroundColor: THEME_CARD,
     borderColor: THEME_BORDER,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
     paddingHorizontal: 16,
   },
   todoSectionGroupedShellHighlighted: {
@@ -32466,7 +32619,7 @@ const styles = StyleSheet.create({
     borderBottomColor: THEME_BORDER,
     borderBottomLeftRadius: CARD_BORDER_RADIUS,
     borderBottomRightRadius: CARD_BORDER_RADIUS,
-    borderBottomWidth: 1,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     elevation: 0,
     overflow: 'hidden',
     paddingBottom: 12,
@@ -32477,9 +32630,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'flex-start',
     minHeight: 48,
-    paddingBottom: 9,
+    paddingBottom: 10,
     paddingHorizontal: 16,
-    paddingTop: 13,
+    paddingTop: 12,
     width: '100%',
   },
   todoSectionHeaderPressable: {
@@ -32516,32 +32669,40 @@ const styles = StyleSheet.create({
   },
   todoSectionAddButton: {
     alignItems: 'center',
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: 14,
     height: 28,
     justifyContent: 'center',
     width: 28,
   },
   todoSectionAddButtonPressed: {
-    opacity: 0.72,
+    backgroundColor: THEME_ACCENT_SOFT,
+    opacity: 0.85,
   },
   todoSectionTitle: {
     color: THEME_TEXT,
     flex: 1,
-    fontSize: 18,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 16.5,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+    letterSpacing: -0.2,
     lineHeight: 22,
     marginRight: 12,
     minWidth: 0,
   },
   todoGroupCount: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: FONT_REGULAR,
+    fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 16,
-    minWidth: 14,
+    minWidth: 16,
     textAlign: 'right',
   },
   todoRowDivider: {
-    backgroundColor: THEME_BORDER,
+    backgroundColor: THEME_DIVIDER,
     height: TODO_ROW_DIVIDER_HEIGHT,
     marginHorizontal: 16,
   },
@@ -32570,6 +32731,7 @@ const styles = StyleSheet.create({
   },
   searchPresetSectionEmptyText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
@@ -32583,12 +32745,15 @@ const styles = StyleSheet.create({
   },
   searchFiltersEmptyTitle: {
     color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 17,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     letterSpacing: -0.2,
   },
   searchFiltersEmptyText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
@@ -32600,22 +32765,25 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   emptyIcon: {
-    fontSize: 32,
-    color: '#C4BCB3',
-    marginBottom: 8,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 30,
+    color: THEME_TEXT_TERTIARY,
+    marginBottom: 6,
   },
   emptyTitle: {
-    color: '#3A3530',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 17,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     letterSpacing: -0.2,
   },
   emptyText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
     lineHeight: 20,
-    letterSpacing: 0.1,
     textAlign: 'center',
   },
 });

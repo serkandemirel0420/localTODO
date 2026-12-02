@@ -11,6 +11,17 @@ import {
 
 import { resolveMaterialCommunityIconName } from '../materialCommunityIconNames';
 import type { QuickPresetNavItem } from '../presets';
+import {
+  APP_FONT_FAMILY,
+  FONT_MEDIUM,
+  FONT_REGULAR,
+  FONT_SEMIBOLD,
+  RADIUS_LG,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_DIVIDER,
+  THEME_TEXT_SECONDARY,
+} from '../theme';
 
 type MaterialCommunityIconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
@@ -214,48 +225,52 @@ const styles = StyleSheet.create({
     zIndex: 18,
   },
   holdDetail: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E8E0D8',
-    borderRadius: 5,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_LG,
     borderWidth: StyleSheet.hairlineWidth,
     maxWidth: 340,
     minWidth: 210,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 3 },
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.08,
-    shadowRadius: 10,
+    shadowRadius: 16,
   },
   holdDetailLines: {
-    gap: 5,
-    marginTop: 8,
+    gap: 4,
+    marginTop: 6,
   },
   holdDetailText: {
-    color: '#6E655D',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: '400',
-    lineHeight: 18,
+    fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
+    lineHeight: 17,
     textAlign: 'center',
   },
   holdDetailTitle: {
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: '500',
-    lineHeight: 17,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+    lineHeight: 18,
     textAlign: 'center',
   },
   item: {
     alignItems: 'center',
-    borderRadius: 4,
+    borderRadius: 10,
     height: 34,
     justifyContent: 'center',
     width: QUICK_PRESET_NAV_ITEM_WIDTH,
   },
   itemEmpty: {
-    opacity: 0.68,
+    opacity: 0.55,
   },
   itemPressed: {
-    opacity: 0.72,
+    opacity: 0.76,
     transform: [{ scale: 0.94 }],
   },
   items: {
@@ -265,7 +280,7 @@ const styles = StyleSheet.create({
   },
   nav: {
     alignItems: 'stretch',
-    borderBottomColor: '#F2F2F7',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'column',
     height: 40,

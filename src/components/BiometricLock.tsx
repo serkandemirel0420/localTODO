@@ -3,6 +3,24 @@ import { ActivityIndicator, AppState, BackHandler, Platform, Pressable, SafeArea
 import { Ionicons } from '@expo/vector-icons';
 import { BiometricLockController, type LockState } from '../biometricLockController';
 import { biometricLockServices, desktopBiometrics } from '../biometricLock';
+import {
+  APP_FONT_FAMILY,
+  FONT_MEDIUM,
+  FONT_REGULAR,
+  FONT_SEMIBOLD,
+  RADIUS_LG,
+  RADIUS_MD,
+  RADIUS_PILL,
+  THEME_ACCENT,
+  THEME_ACCENT_SOFT,
+  THEME_BG,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_DANGER_TEXT,
+  THEME_SURFACE_SUBTLE,
+  THEME_TEXT,
+  THEME_TEXT_SECONDARY,
+} from '../theme';
 
 const LockContext = createContext<{ state: LockState; controller: BiometricLockController } | null>(null);
 
@@ -45,14 +63,16 @@ export function BiometricLockScreen() {
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.content}>
-        <Ionicons name="lock-closed-outline" size={48} color="#302820" />
+        <View style={styles.lockIconWrap}>
+          <Ionicons name="lock-closed-outline" size={32} color={THEME_ACCENT} />
+        </View>
         <Text style={styles.title}>{state.ready ? 'Local Todo is locked' : 'Local Todo'}</Text>
         <Text style={styles.subtitle}>{state.ready ? 'Unlock with your fingerprint or face.' : 'Checking app lock…'}</Text>
         {state.message ? <Text accessibilityLiveRegion="polite" style={styles.message}>{state.message}</Text> : null}
         <Pressable accessibilityRole="button" accessibilityLabel="Unlock Local Todo"
           disabled={state.busy} style={[styles.button, state.busy && styles.disabled]}
           onPress={() => { void (state.ready ? controller.unlock() : controller.load()); }}>
-          {state.busy ? <ActivityIndicator color="#302820" /> : <Text style={styles.buttonText}>{state.ready ? 'Unlock' : 'Retry'}</Text>}
+          {state.busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>{state.ready ? 'Unlock' : 'Retry'}</Text>}
         </Pressable>
       </View>
     </SafeAreaView>
@@ -74,7 +94,9 @@ export function BiometricLockSetting() {
           accessibilityState={{ checked: state.enabled, disabled: state.busy }}
           disabled={state.busy} onPress={() => { void controller.toggle(); }}
           style={[styles.toggle, state.enabled && styles.toggleEnabled, state.busy && styles.disabled]}>
-          <Text style={styles.buttonText}>{state.busy ? '…' : state.enabled ? 'On' : 'Off'}</Text>
+          <Text style={[styles.toggleText, state.enabled && styles.toggleTextEnabled]}>
+            {state.busy ? '…' : state.enabled ? 'On' : 'Off'}
+          </Text>
         </Pressable>
       </View>
       <Text style={styles.settingSubtitle}>
@@ -100,20 +122,31 @@ export function BiometricLockSetting() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#FFF9EE' },
-  content: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 16 },
-  title: { fontSize: 24, color: '#302820' },
-  subtitle: { fontSize: 15, color: '#71685E', textAlign: 'center' },
-  message: { fontSize: 13, color: '#9C4932', marginTop: 8 },
-  button: { backgroundColor: '#FFC400', borderRadius: 20, minWidth: 160, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
-  buttonText: { color: '#302820', fontSize: 15 },
-  disabled: { opacity: 0.55 },
-  setting: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E4DED6', borderRadius: 18, padding: 14, marginBottom: 18, gap: 8 },
+  screen: { flex: 1, backgroundColor: THEME_BG },
+  content: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, gap: 12 },
+  lockIconWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: THEME_ACCENT_SOFT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  title: { fontFamily: APP_FONT_FAMILY, fontSize: 22, fontWeight: FONT_SEMIBOLD, color: THEME_TEXT, includeFontPadding: false },
+  subtitle: { fontFamily: APP_FONT_FAMILY, fontSize: 14, fontWeight: FONT_REGULAR, color: THEME_TEXT_SECONDARY, textAlign: 'center', lineHeight: 20 },
+  message: { fontFamily: APP_FONT_FAMILY, fontSize: 13, color: THEME_DANGER_TEXT, marginTop: 6 },
+  button: { backgroundColor: THEME_ACCENT, borderRadius: RADIUS_MD, minWidth: 168, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 10, paddingHorizontal: 24 },
+  buttonText: { fontFamily: APP_FONT_FAMILY, color: '#FFFFFF', fontSize: 15, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
+  disabled: { opacity: 0.5 },
+  setting: { backgroundColor: THEME_CARD, borderWidth: StyleSheet.hairlineWidth, borderColor: THEME_BORDER, borderRadius: RADIUS_LG, padding: 15, marginBottom: 18, gap: 10 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   settingText: { flex: 1 },
-  settingTitle: { fontSize: 16, color: '#302820', marginBottom: 4 },
-  settingSubtitle: { fontSize: 13, color: '#71685E', lineHeight: 18 },
-  toggle: { borderRadius: 18, minWidth: 58, minHeight: 40, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F0EBE4' },
-  toggleEnabled: { backgroundColor: '#FFC400' },
-  minutesInput: { borderWidth: 1, borderColor: '#D6CEC3', borderRadius: 10, minWidth: 64, padding: 8, color: '#302820', textAlign: 'center' },
+  settingTitle: { fontFamily: APP_FONT_FAMILY, fontSize: 15, fontWeight: FONT_SEMIBOLD, color: THEME_TEXT, marginBottom: 3, includeFontPadding: false },
+  settingSubtitle: { fontFamily: APP_FONT_FAMILY, fontSize: 13, fontWeight: FONT_REGULAR, color: THEME_TEXT_SECONDARY, lineHeight: 18 },
+  toggle: { borderRadius: RADIUS_PILL, minWidth: 54, minHeight: 32, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: THEME_SURFACE_SUBTLE },
+  toggleEnabled: { backgroundColor: THEME_ACCENT_SOFT },
+  toggleText: { fontFamily: APP_FONT_FAMILY, fontSize: 12, fontWeight: FONT_SEMIBOLD, color: THEME_TEXT_SECONDARY, includeFontPadding: false },
+  toggleTextEnabled: { color: THEME_ACCENT },
+  minutesInput: { fontFamily: APP_FONT_FAMILY, borderWidth: StyleSheet.hairlineWidth, borderColor: THEME_BORDER, backgroundColor: THEME_BG, borderRadius: RADIUS_MD, minWidth: 64, minHeight: 40, paddingHorizontal: 10, paddingVertical: 6, color: THEME_TEXT, fontSize: 14, fontWeight: FONT_MEDIUM, textAlign: 'center' },
 });

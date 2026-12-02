@@ -12,8 +12,19 @@ import {
   DEFAULT_REMINDER_TIME,
   type ReminderTime,
 } from '../reminders';
+import {
+  APP_FONT_FAMILY,
+  FONT_BOLD,
+  FONT_SEMIBOLD,
+  RADIUS_LG,
+  RADIUS_MD,
+  THEME_ACCENT,
+  THEME_ACCENT_SOFT,
+  THEME_BG,
+  THEME_TEXT,
+} from '../theme';
 
-const ACCENT = '#4C78FF';
+const ACCENT = THEME_ACCENT;
 const ITEM_HEIGHT = 44;
 const VISIBLE_ROWS = 5;
 const PICKER_HEIGHT = ITEM_HEIGHT * VISIBLE_ROWS;
@@ -268,20 +279,20 @@ export function InlineTimePicker({ value, onChange }: InlineTimePickerProps) {
 
 const styles = StyleSheet.create({
   root: {
-    backgroundColor: '#FAF8F5',
-    borderRadius: 5,
-    marginBottom: 4,
-    marginHorizontal: 12,
-    marginTop: 4,
+    backgroundColor: THEME_BG,
+    borderRadius: RADIUS_LG,
+    marginBottom: 8,
+    marginHorizontal: 18,
+    marginTop: 10,
     overflow: 'hidden',
   },
   selectionBand: {
-    backgroundColor: '#EAF0FF',
-    borderRadius: 4,
+    backgroundColor: THEME_ACCENT_SOFT,
+    borderRadius: RADIUS_MD,
     height: ITEM_HEIGHT,
-    left: 34,
+    left: 28,
     position: 'absolute',
-    right: 34,
+    right: 28,
     top: ITEM_HEIGHT * PAD_ROWS,
   },
   columns: {
@@ -308,15 +319,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   itemText: {
-    color: '#2A2520',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 20,
-    fontWeight: '600',
+    fontWeight: FONT_SEMIBOLD,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   separator: {
     color: ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 22,
-    fontWeight: '700',
-    marginHorizontal: 2,
+    fontWeight: FONT_BOLD,
+    includeFontPadding: false,
+    marginHorizontal: 4,
     marginTop: -2,
   },
 });

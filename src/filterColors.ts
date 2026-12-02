@@ -45,12 +45,12 @@ export const NO_FILTER_COLOR_SWATCH_ID = 'no-color';
 export const FILTER_COLOR_SWATCHES: FilterColorSwatch[] = [
   {
     accent: null,
-    border: '#DAD3CB',
+    border: '#DCE3EE',
     id: NO_FILTER_COLOR_SWATCH_ID,
     isNoColor: true,
     label: 'No color',
-    text: '#6A625A',
-    tint: '#FFFFFF',
+    text: '#526075',
+    tint: '#F4F7FB',
   },
   {
     accent: '#CF413A',

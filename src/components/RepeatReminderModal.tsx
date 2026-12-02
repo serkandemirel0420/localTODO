@@ -9,8 +9,23 @@ import {
 } from 'react-native';
 
 import { REPEAT_PRESETS, type RepeatPreset } from '../reminders';
+import {
+  APP_FONT_FAMILY,
+  FONT_REGULAR,
+  FONT_SEMIBOLD,
+  RADIUS_MD,
+  RADIUS_SM,
+  RADIUS_XL,
+  THEME_ACCENT,
+  THEME_ACCENT_SOFT,
+  THEME_BACKDROP,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_SURFACE_SUBTLE,
+  THEME_TEXT,
+} from '../theme';
 
-const ACCENT = '#4C78FF';
+const ACCENT = THEME_ACCENT;
 
 type RepeatReminderModalProps = {
   visible: boolean;
@@ -61,7 +76,11 @@ export function RepeatReminderModal({
                 accessibilityState={{ selected }}
                 key={preset.id}
                 onPress={() => setDraft(preset.id)}
-                style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.row,
+                  selected && styles.rowSelected,
+                  pressed && styles.pressed,
+                ]}
               >
                 <Text style={[styles.rowLabel, selected && styles.rowLabelSelected]}>
                   {preset.label}
@@ -77,16 +96,16 @@ export function RepeatReminderModal({
             <Pressable
               accessibilityRole="button"
               onPress={onClose}
-              style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.actionButton, styles.actionButtonSecondary, pressed && styles.actionPressed]}
             >
-              <Text style={styles.actionText}>CANCEL</Text>
+              <Text style={styles.actionTextSecondary}>Cancel</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
               onPress={() => onConfirm(draft)}
-              style={({ pressed }) => [styles.actionButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.actionButton, styles.actionButtonPrimary, pressed && styles.actionPressed]}
             >
-              <Text style={styles.actionText}>OK</Text>
+              <Text style={styles.actionTextPrimary}>Save</Text>
             </Pressable>
           </View>
         </View>
@@ -99,66 +118,101 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    backgroundColor: THEME_BACKDROP,
   },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 5,
+    alignSelf: 'center',
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_XL,
+    borderWidth: StyleSheet.hairlineWidth,
     elevation: 10,
+    maxWidth: 360,
     overflow: 'hidden',
-    paddingTop: 18,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 8 },
+    paddingTop: 20,
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.14,
-    shadowRadius: 20,
+    shadowRadius: 24,
+    width: '100%',
   },
   title: {
-    color: '#1F1B17',
-    fontSize: 20,
-    fontWeight: '700',
-    paddingBottom: 6,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 19,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+    paddingBottom: 10,
     paddingHorizontal: 20,
   },
   row: {
     alignItems: 'center',
+    borderRadius: RADIUS_SM,
     flexDirection: 'row',
     justifyContent: 'space-between',
-    minHeight: 48,
-    paddingHorizontal: 20,
+    marginHorizontal: 12,
+    marginVertical: 1,
+    minHeight: 46,
+    paddingHorizontal: 12,
+  },
+  rowSelected: {
+    backgroundColor: THEME_ACCENT_SOFT,
   },
   pressed: {
-    backgroundColor: '#F5F2ED',
+    backgroundColor: THEME_SURFACE_SUBTLE,
+  },
+  actionPressed: {
+    opacity: 0.82,
+    transform: [{ scale: 0.98 }],
   },
   rowLabel: {
-    color: '#1F1B17',
-    fontSize: 16,
-    fontWeight: '400',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 15.5,
+    fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
   },
   rowLabelSelected: {
     color: ACCENT,
-    fontWeight: '500',
+    fontWeight: FONT_SEMIBOLD,
   },
   actions: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 4,
-    paddingBottom: 12,
-    paddingHorizontal: 12,
-    paddingTop: 8,
+    gap: 10,
+    paddingBottom: 18,
+    paddingHorizontal: 18,
+    paddingTop: 14,
   },
   actionButton: {
-    borderRadius: 4,
+    alignItems: 'center',
+    borderRadius: RADIUS_MD,
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: 44,
     paddingHorizontal: 14,
-    paddingVertical: 10,
   },
-  actionText: {
-    color: ACCENT,
-    fontSize: 14,
-    fontWeight: '600',
-    letterSpacing: 0.4,
+  actionButtonSecondary: {
+    backgroundColor: THEME_SURFACE_SUBTLE,
+  },
+  actionButtonPrimary: {
+    backgroundColor: ACCENT,
+  },
+  actionTextSecondary: {
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+  },
+  actionTextPrimary: {
+    color: '#FFFFFF',
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
   },
 });

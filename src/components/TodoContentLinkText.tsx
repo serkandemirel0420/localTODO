@@ -139,9 +139,11 @@ export function TodoContentLinkText({
   );
 }
 
+import { THEME_ACCENT } from '../theme';
+
 const styles = StyleSheet.create({
   link: {
-    color: '#315FCC',
+    color: THEME_ACCENT,
     textDecorationLine: 'underline',
   },
 });

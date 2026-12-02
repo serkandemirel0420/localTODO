@@ -50,6 +50,24 @@ import {
   type TodoSortMode,
 } from '../storage/appSettingsStore';
 import {
+  APP_FONT_FAMILY,
+  FONT_MEDIUM,
+  FONT_REGULAR,
+  FONT_SEMIBOLD,
+  RADIUS_LG,
+  RADIUS_MD,
+  THEME_ACCENT,
+  THEME_ACCENT_SOFT,
+  THEME_BG,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_DANGER,
+  THEME_DIVIDER,
+  THEME_TEXT,
+  THEME_TEXT_SECONDARY,
+  THEME_TEXT_TERTIARY,
+} from '../theme';
+import {
   DATE_MENU_ITEMS,
   PRIORITY_MENU_ITEMS,
   TODO_GROUP_LABELS,
@@ -59,16 +77,8 @@ import {
 } from '../todoOptions';
 import type { TodoFilters } from '../todos';
 
-const FONT_REGULAR = '400' as const;
-const FONT_MEDIUM = '500' as const;
-const FONT_SEMIBOLD = '600' as const;
-const THEME_BG = '#F4F6F8';
-const THEME_TEXT = '#212121';
-const THEME_TEXT_SECONDARY = '#8E8E93';
-const THEME_ACCENT = '#4C78FF';
-const THEME_ACCENT_SOFT = '#E8EEFF';
 const SECTION_TOGGLE_HIT_SLOP = { bottom: 8, left: 8, right: 8, top: 8 };
-const OPTION_ROW_HEIGHT = 52;
+const OPTION_ROW_HEIGHT = 50;
 const FILTER_CONFIG_ONE_HANDED_SCROLL_RATIO = 0.7;
 const TOP_SAFE_GAP = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) + 8 : 0;
 
@@ -755,47 +765,52 @@ const styles = StyleSheet.create({
   },
   title: {
     color: THEME_TEXT,
-    fontSize: 26,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 24,
     fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     letterSpacing: -0.3,
-    lineHeight: 32,
+    lineHeight: 30,
   },
   subtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0.1,
-    lineHeight: 17,
+    includeFontPadding: false,
+    lineHeight: 18,
     marginTop: 3,
   },
   closeButton: {
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E4E7EB',
-    borderRadius: 18,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: 19,
     borderWidth: StyleSheet.hairlineWidth,
-    height: 36,
+    height: 38,
     justifyContent: 'center',
-    width: 36,
+    width: 38,
   },
   closeButtonPressed: {
     opacity: 0.72,
     transform: [{ scale: 0.96 }],
   },
   closeIcon: {
-    color: '#2A2520',
-    fontSize: 24,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 23,
     fontWeight: FONT_REGULAR,
+    includeFontPadding: false,
     lineHeight: 24,
-    marginTop: -2,
+    marginTop: -1,
   },
   body: {
     flex: 1,
   },
   bodyContent: {
     paddingBottom: 24,
-    paddingHorizontal: 18,
-    paddingTop: 2,
+    paddingHorizontal: 16,
+    paddingTop: 4,
   },
   section: {
     marginBottom: 16,
@@ -804,7 +819,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 7,
+    marginBottom: 8,
   },
   sectionHeaderMain: {
     alignItems: 'center',
@@ -823,18 +838,21 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     color: THEME_TEXT,
-    fontSize: 18,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 16.5,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: -0.1,
-    lineHeight: 23,
+    includeFontPadding: false,
+    letterSpacing: -0.15,
+    lineHeight: 22,
   },
   sectionSubtitle: {
     color: THEME_TEXT_SECONDARY,
-    fontSize: 12,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12.5,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0.1,
-    lineHeight: 16,
-    marginTop: 3,
+    includeFontPadding: false,
+    lineHeight: 17,
+    marginTop: 2,
   },
   sectionChevron: {
     transform: [{ rotate: '0deg' }],
@@ -852,22 +870,23 @@ const styles = StyleSheet.create({
     opacity: 0.72,
   },
   sectionClearButtonText: {
-    color: '#8F877F',
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 22,
     fontWeight: FONT_REGULAR,
     lineHeight: 22,
   },
   sectionCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#E8E2DA',
-    borderRadius: 5,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_LG,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    paddingVertical: 3,
+    paddingVertical: 2,
   },
   optionRow: {
     alignItems: 'center',
-    borderBottomColor: '#F2EBE3',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -888,17 +907,19 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   optionLabel: {
-    color: '#2A2520',
-    fontSize: 16,
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 15,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0.1,
-    lineHeight: 21,
+    includeFontPadding: false,
+    lineHeight: 20,
   },
   optionLabelSelected: {
-    fontWeight: FONT_MEDIUM,
+    color: THEME_ACCENT,
+    fontWeight: FONT_SEMIBOLD,
   },
   optionLabelSubsection: {
-    color: '#5C554E',
+    color: THEME_TEXT_SECONDARY,
     fontSize: 14,
   },
   optionCheck: {
@@ -906,15 +927,16 @@ const styles = StyleSheet.create({
   },
   emptySectionText: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0,
     lineHeight: 20,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 14,
   },
   subsectionMarker: {
-    color: '#B4AAA0',
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 14,
     lineHeight: 18,
     width: 16,
@@ -927,17 +949,17 @@ const styles = StyleSheet.create({
   },
   colorDotNoColor: {
     backgroundColor: 'transparent',
-    borderColor: '#A79F96',
+    borderColor: THEME_TEXT_TERTIARY,
     borderWidth: StyleSheet.hairlineWidth,
   },
   dateDisplayModeRow: {
     alignItems: 'center',
-    borderBottomColor: '#F2EBE3',
+    borderBottomColor: THEME_DIVIDER,
     borderBottomWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     justifyContent: 'space-between',
     minHeight: OPTION_ROW_HEIGHT,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 8,
   },
   dateDisplayModeTextWrap: {
@@ -947,16 +969,18 @@ const styles = StyleSheet.create({
   },
   dateDisplayModeSubtitle: {
     color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: FONT_REGULAR,
-    letterSpacing: 0.1,
     lineHeight: 16,
     marginTop: 2,
   },
   dateDisplayModeValue: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 13,
-    fontWeight: FONT_MEDIUM,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 18,
   },
   selectableRow: {
@@ -972,10 +996,11 @@ const styles = StyleSheet.create({
     width: 34,
   },
   rowClearButtonText: {
-    color: '#8F877F',
-    fontSize: 22,
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 20,
     fontWeight: FONT_REGULAR,
-    lineHeight: 22,
+    lineHeight: 20,
   },
   filterActionRow: {
     alignItems: 'center',
@@ -992,43 +1017,46 @@ const styles = StyleSheet.create({
   },
   closePageText: {
     color: THEME_ACCENT,
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
-    letterSpacing: 0.1,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   clearAllText: {
-    color: '#8F4D46',
-    fontSize: 15,
-    fontWeight: FONT_MEDIUM,
-    letterSpacing: 0.1,
+    color: THEME_DANGER,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 14.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 20,
   },
   footer: {
-    backgroundColor: '#FFFFFF',
-    borderTopColor: '#E6E9ED',
+    backgroundColor: THEME_CARD,
+    borderTopColor: THEME_BORDER,
     borderTopWidth: StyleSheet.hairlineWidth,
-    paddingBottom: 12,
-    paddingHorizontal: 18,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
     paddingTop: 12,
   },
   showResultsButton: {
     alignItems: 'center',
     backgroundColor: THEME_ACCENT,
-    borderRadius: 4,
+    borderRadius: RADIUS_MD,
     justifyContent: 'center',
-    minHeight: 54,
+    minHeight: 50,
     paddingHorizontal: 16,
   },
   showResultsButtonPressed: {
-    opacity: 0.78,
+    opacity: 0.82,
     transform: [{ scale: 0.99 }],
   },
   showResultsButtonText: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 15.5,
     fontWeight: FONT_SEMIBOLD,
-    letterSpacing: 0.1,
+    includeFontPadding: false,
     lineHeight: 20,
   },
 });

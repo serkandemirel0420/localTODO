@@ -28,22 +28,32 @@ import {
   formatReminderClockLabel,
   formatRepeatLabel,
 } from '../reminders';
+import {
+  APP_FONT_FAMILY,
+  FONT_MEDIUM,
+  FONT_SEMIBOLD,
+  RADIUS_XS,
+  THEME_ACCENT,
+  THEME_DANGER,
+  THEME_DANGER_SOFT,
+  THEME_SUCCESS,
+  THEME_SUCCESS_SOFT,
+} from '../theme';
 import { formatListLabel } from '../todos';
 
-const FONT_MEDIUM = '500' as const;
-const REMINDER_STATUS_COLOR = '#4C78FF';
-const REPEAT_STATUS_COLOR = '#2F6F62';
-const PIN_STATUS_COLOR = '#4C78FF';
+const REMINDER_STATUS_COLOR = THEME_ACCENT;
+const REPEAT_STATUS_COLOR = THEME_SUCCESS;
+const PIN_STATUS_COLOR = THEME_ACCENT;
 const DATE_TAG_COLORS = {
   due: {
-    background: '#ECF9F1',
-    border: '#BFE6CD',
-    text: '#237A43',
+    background: THEME_SUCCESS_SOFT,
+    border: 'transparent',
+    text: '#16794B',
   },
   overdue: {
-    background: '#FFF0EE',
-    border: '#F0C8C3',
-    text: '#CF413A',
+    background: THEME_DANGER_SOFT,
+    border: 'transparent',
+    text: THEME_DANGER,
   },
 } as const;
 
@@ -115,14 +125,13 @@ function MetaTag({
   const backgroundColor = dateToneColors
     ? dateToneColors.background
     : isPriorityTag
-      ? priorityBackgroundTheme?.tint ?? '#FFFFFF'
-      : colorTheme?.tint ?? '#FFFFFF';
-  const borderColor = dateToneColors
-    ? dateToneColors.border
-    : isPriorityTag
-      ? priorityBorderTheme?.accent ?? '#E8E2DA'
-      : colorTheme?.border ?? '#E8E2DA';
-  const textColor = dateToneColors ? dateToneColors.text : colorTheme?.text ?? '#6A625A';
+      ? priorityBackgroundTheme?.tint ?? '#F1F5FA'
+      : colorTheme?.tint ?? '#F1F5FA';
+  const textColor = dateToneColors ? dateToneColors.text : colorTheme?.text ?? '#526075';
+
+  const customPriorityBorderColor = isPriorityTag && priorityBorderTheme && !priorityBorderTheme.isNoColor
+    ? priorityBorderTheme.border
+    : null;
 
   return (
     <View
@@ -131,8 +140,10 @@ function MetaTag({
         isDateTag && styles.dateTag,
         {
           backgroundColor,
-          borderColor,
         },
+        customPriorityBorderColor
+          ? { borderColor: customPriorityBorderColor, borderWidth: StyleSheet.hairlineWidth }
+          : null,
         done && styles.tagDone,
       ]}
     >
@@ -392,7 +403,7 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     flexDirection: 'row',
     flexWrap: 'nowrap',
-    gap: 4,
+    gap: 5,
     marginTop: 7,
     minWidth: 0,
     overflow: 'hidden',
@@ -401,71 +412,79 @@ const styles = StyleSheet.create({
   metaRowWrap: {
     flexWrap: 'wrap',
     overflow: 'visible',
-    rowGap: 5,
+    rowGap: 6,
   },
   tag: {
-    borderRadius: 4,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: RADIUS_XS,
     flexShrink: 1,
     maxWidth: '100%',
     minWidth: 0,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
+    paddingHorizontal: 6.5,
+    paddingVertical: 2.5,
   },
   tagDone: {
-    opacity: 0.55,
+    opacity: 0.52,
   },
   dateTag: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
   },
   tagText: {
     flexShrink: 1,
-    fontSize: 10,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 11,
     fontWeight: FONT_MEDIUM,
-    lineHeight: 13,
+    includeFontPadding: false,
+    lineHeight: 14,
     minWidth: 0,
   },
   dateTagText: {
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     lineHeight: 14,
   },
   tagSecondaryText: {
-    fontSize: 8,
-    lineHeight: 10,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 10,
+    includeFontPadding: false,
+    lineHeight: 13,
+    opacity: 0.82,
   },
   dateTagSecondaryText: {
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 10,
     fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
     lineHeight: 13,
+    opacity: 0.85,
   },
   tagTextDone: {
     opacity: 0.9,
   },
   statusIcon: {
     alignItems: 'center',
-    backgroundColor: '#F7F8FA',
-    borderColor: '#E1E5EA',
-    borderRadius: 4,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: RADIUS_XS,
     flexDirection: 'row',
     flexShrink: 0,
-    gap: 2,
-    height: 16,
+    gap: 3,
+    height: 19,
     justifyContent: 'center',
-    width: 16,
+    paddingHorizontal: 3,
   },
   statusIconWithLabel: {
-    paddingHorizontal: 4,
-    width: 'auto',
+    backgroundColor: '#F1F5FA',
+    paddingHorizontal: 5.5,
   },
   statusIconLabel: {
-    fontSize: 10,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 10.5,
     fontWeight: FONT_MEDIUM,
-    lineHeight: 13,
+    includeFontPadding: false,
+    lineHeight: 14,
   },
   statusIconDone: {
-    opacity: 0.55,
+    opacity: 0.52,
   },
 });

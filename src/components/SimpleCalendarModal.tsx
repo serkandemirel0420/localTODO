@@ -24,8 +24,25 @@ import {
   isSameCalendarDay,
   startOfDay,
 } from '../dates';
+import {
+  APP_FONT_FAMILY,
+  FONT_MEDIUM,
+  FONT_SEMIBOLD,
+  RADIUS_MD,
+  RADIUS_PILL,
+  RADIUS_XL,
+  THEME_ACCENT,
+  THEME_ACCENT_SOFT,
+  THEME_BACKDROP,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_SURFACE_SUBTLE,
+  THEME_TEXT,
+  THEME_TEXT_SECONDARY,
+  THEME_TEXT_TERTIARY,
+} from '../theme';
 
-const ACCENT = '#4C78FF';
+const ACCENT = THEME_ACCENT;
 const WEEKDAY_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const CARD_HORIZONTAL_PADDING = 16;
 const SWIPE_DISTANCE_THRESHOLD = 44;
@@ -38,14 +55,6 @@ const getCalendarDayOffset = (date: Date, today: Date): number => {
   const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
 
   return Math.round((dateUtc - todayUtc) / DAY_MS);
-};
-
-const formatCalendarDayOffset = (dayOffset: number): string => {
-  if (dayOffset >= 0) {
-    return `${dayOffset}d`;
-  }
-
-  return `${Math.abs(dayOffset)}d ago`;
 };
 
 const formatCalendarDayOffsetAccessibilityLabel = (dayOffset: number): string => {
@@ -102,72 +111,54 @@ const CalendarMonthPane = React.memo(function CalendarMonthPane({
 
   return (
     <View style={[styles.monthPane, { width }]}>
-      {calendarWeeks.map((week, weekIndex) => {
-        const weekNumber = getISOWeekNumber(week[0]?.date ?? month);
+      {calendarWeeks.map((week, weekIndex) => (
+        <View
+          key={`${month.getFullYear()}-${month.getMonth()}-${weekIndex}`}
+          style={styles.weekRow}
+        >
+          {week.map((cell) => {
+            const selected = isSameCalendarDay(cell.date, selectedDate);
+            const isToday = isSameCalendarDay(cell.date, today);
+            const dayOffset = getCalendarDayOffset(cell.date, today);
+            const dayAccessibilityLabel = cell.date.toLocaleDateString(undefined, {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            });
 
-        return (
-          <View
-            key={`${month.getFullYear()}-${month.getMonth()}-${weekIndex}`}
-            style={styles.weekRow}
-          >
-            {week.map((cell, dayIndex) => {
-              const selected = isSameCalendarDay(cell.date, selectedDate);
-              const isToday = isSameCalendarDay(cell.date, today);
-              const showWeekLabel = dayIndex === 0;
-              const dayOffset = getCalendarDayOffset(cell.date, today);
-              const dayAccessibilityLabel = cell.date.toLocaleDateString(undefined, {
-                day: 'numeric',
-                month: 'long',
-                year: 'numeric',
-              });
-
-              return (
-                <View key={cell.date.toISOString()} style={styles.dayColumn}>
-                  <Pressable
-                    accessibilityLabel={`${dayAccessibilityLabel}, ${formatCalendarDayOffsetAccessibilityLabel(dayOffset)}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => onSelectDay(cell.date)}
-                    style={styles.dayPressable}
+            return (
+              <View key={cell.date.toISOString()} style={styles.dayColumn}>
+                <Pressable
+                  accessibilityLabel={`${dayAccessibilityLabel}, ${formatCalendarDayOffsetAccessibilityLabel(dayOffset)}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => onSelectDay(cell.date)}
+                  style={styles.dayPressable}
+                >
+                  <View
+                    style={[
+                      styles.dayInner,
+                      selected && styles.dayInnerSelected,
+                      !selected && isToday && styles.dayInnerToday,
+                    ]}
                   >
-                    <View
+                    <Text
                       style={[
-                        styles.dayInner,
-                        selected && styles.dayInnerSelected,
-                        !selected && isToday && styles.dayInnerToday,
+                        styles.dayText,
+                        !cell.inCurrentMonth && styles.dayTextMuted,
+                        !selected && isToday && styles.dayTextToday,
+                        selected && styles.dayTextSelected,
                       ]}
                     >
-                      <Text
-                        style={[
-                          styles.dayText,
-                          !cell.inCurrentMonth && styles.dayTextMuted,
-                          selected && styles.dayTextSelected,
-                        ]}
-                      >
-                        {cell.date.getDate()}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.dayOffsetText,
-                          !cell.inCurrentMonth && styles.dayOffsetTextMuted,
-                          selected && styles.dayOffsetTextSelected,
-                        ]}
-                      >
-                        {formatCalendarDayOffset(dayOffset)}
-                      </Text>
-                    </View>
-                  </Pressable>
-                  {showWeekLabel ? (
-                    <Text style={styles.weekNumber}>W{weekNumber}</Text>
-                  ) : (
-                    <View style={styles.weekNumberSpacer} />
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        );
-      })}
+                      {cell.date.getDate()}
+                    </Text>
+                  </View>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      ))}
     </View>
   );
 });
@@ -326,6 +317,10 @@ export function SimpleCalendarModal({
     onSelectDate(next);
   }, [onSelectDate]);
 
+  const selectedDayOffset = getCalendarDayOffset(selectedDate, today);
+  const selectedWeekNumber = getISOWeekNumber(selectedDate);
+  const isSelectedToday = isSameCalendarDay(selectedDate, today);
+
   return (
     <Modal
       animationType="fade"
@@ -342,8 +337,24 @@ export function SimpleCalendarModal({
         />
         <View style={[styles.card, { width: cardWidth }]}>
           <View style={styles.header}>
-            <Text style={styles.monthTitle}>{formatCalendarMonthTitle(visibleMonth)}</Text>
+            <View style={styles.headerTitleGroup}>
+              <Text style={styles.monthTitle}>{formatCalendarMonthTitle(visibleMonth)}</Text>
+              <Text style={styles.monthSubtitle}>
+                {formatCalendarDayOffsetAccessibilityLabel(selectedDayOffset)} · W{selectedWeekNumber}
+              </Text>
+            </View>
             <View style={styles.monthNav}>
+              {!isSelectedToday ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Jump to today"
+                  hitSlop={6}
+                  onPress={() => handleSelectDay(today)}
+                  style={({ pressed }) => [styles.todayChip, pressed && styles.pressed]}
+                >
+                  <Text style={styles.todayChipText}>Today</Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Previous month"
@@ -351,7 +362,7 @@ export function SimpleCalendarModal({
                 onPress={() => runMonthTransition(-1)}
                 style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}
               >
-                <Ionicons color="#B5ADA5" name="chevron-back" size={20} />
+                <Ionicons color={THEME_TEXT_SECONDARY} name="chevron-back" size={19} />
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -360,7 +371,7 @@ export function SimpleCalendarModal({
                 onPress={() => runMonthTransition(1)}
                 style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}
               >
-                <Ionicons color="#B5ADA5" name="chevron-forward" size={20} />
+                <Ionicons color={THEME_TEXT_SECONDARY} name="chevron-forward" size={19} />
               </Pressable>
               {onClear ? (
                 <Pressable
@@ -370,7 +381,7 @@ export function SimpleCalendarModal({
                   onPress={onClear}
                   style={({ pressed }) => [styles.navButton, pressed && styles.pressed]}
                 >
-                  <Ionicons color="#8C847C" name="close" size={20} />
+                  <Ionicons color={THEME_TEXT_SECONDARY} name="close" size={19} />
                 </Pressable>
               ) : null}
             </View>
@@ -439,60 +450,96 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flex: 1,
     justifyContent: 'center',
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
   },
   backdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    backgroundColor: THEME_BACKDROP,
   },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 5,
+    backgroundColor: THEME_CARD,
+    borderColor: THEME_BORDER,
+    borderRadius: RADIUS_XL,
+    borderWidth: StyleSheet.hairlineWidth,
     elevation: 10,
     overflow: 'hidden',
-    paddingBottom: 20,
-    paddingHorizontal: 16,
+    paddingBottom: 18,
+    paddingHorizontal: CARD_HORIZONTAL_PADDING,
     paddingTop: 20,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 8 },
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.14,
-    shadowRadius: 20,
+    shadowRadius: 24,
   },
   header: {
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginBottom: 18,
+    marginBottom: 16,
+  },
+  headerTitleGroup: {
+    flex: 1,
+    minWidth: 0,
+    paddingRight: 8,
   },
   monthTitle: {
-    color: '#1F1B17',
-    flex: 1,
-    fontSize: 24,
-    fontWeight: '700',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 20,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     letterSpacing: -0.3,
+  },
+  monthSubtitle: {
+    color: THEME_TEXT_SECONDARY,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12,
+    fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
+    marginTop: 2,
   },
   monthNav: {
     alignItems: 'center',
     flexDirection: 'row',
     gap: 4,
   },
+  todayChip: {
+    alignItems: 'center',
+    backgroundColor: THEME_ACCENT_SOFT,
+    borderRadius: RADIUS_PILL,
+    height: 30,
+    justifyContent: 'center',
+    marginRight: 2,
+    paddingHorizontal: 10,
+  },
+  todayChipText: {
+    color: ACCENT,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 12,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+  },
   navButton: {
     alignItems: 'center',
+    backgroundColor: THEME_SURFACE_SUBTLE,
+    borderRadius: 16,
     height: 32,
     justifyContent: 'center',
     width: 32,
   },
   pressed: {
-    opacity: 0.6,
+    opacity: 0.72,
   },
   weekdayRow: {
     flexDirection: 'row',
     marginBottom: 8,
   },
   weekdayLabel: {
-    color: '#9A928A',
+    color: THEME_TEXT_TERTIARY,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
     textAlign: 'center',
   },
   calendarViewport: {
@@ -504,7 +551,7 @@ const styles = StyleSheet.create({
   },
   settlingMonthOverlay: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: THEME_CARD,
   },
   monthPane: {
     flexShrink: 0,
@@ -521,57 +568,39 @@ const styles = StyleSheet.create({
   dayPressable: {
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 40,
+    minHeight: 42,
     width: '100%',
   },
   dayInner: {
     alignItems: 'center',
-    borderRadius: 17,
-    height: 34,
+    borderRadius: RADIUS_MD,
+    height: 38,
     justifyContent: 'center',
-    width: 34,
+    width: 38,
   },
   dayInnerSelected: {
     backgroundColor: ACCENT,
   },
   dayInnerToday: {
-    borderColor: ACCENT,
-    borderWidth: 1.5,
+    backgroundColor: THEME_ACCENT_SOFT,
   },
   dayText: {
-    color: '#1F1B17',
+    color: THEME_TEXT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 15,
-    fontWeight: '500',
-    lineHeight: 17,
+    fontWeight: FONT_MEDIUM,
+    includeFontPadding: false,
+    lineHeight: 19,
   },
   dayTextMuted: {
-    color: '#D4CCC4',
+    color: '#CBD5E1',
+  },
+  dayTextToday: {
+    color: ACCENT,
+    fontWeight: FONT_SEMIBOLD,
   },
   dayTextSelected: {
     color: '#FFFFFF',
-    fontWeight: '600',
-  },
-  dayOffsetText: {
-    color: '#9A928A',
-    fontSize: 7,
-    fontWeight: '500',
-    lineHeight: 8,
-  },
-  dayOffsetTextMuted: {
-    color: '#DDD6CF',
-  },
-  dayOffsetTextSelected: {
-    color: '#E8EDFF',
-  },
-  weekNumber: {
-    color: '#C4BCB4',
-    fontSize: 10,
-    fontWeight: '500',
-    lineHeight: 12,
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  weekNumberSpacer: {
-    height: 14,
+    fontWeight: FONT_SEMIBOLD,
   },
 });

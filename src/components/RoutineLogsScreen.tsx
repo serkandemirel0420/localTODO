@@ -4,6 +4,22 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, Tex
 import { formatHabitIntervalLabel, decodeTodoReminder } from '../reminders';
 import { normalizeRoutineLogs, type RoutineLog } from '../routineLogs';
 import { FlatList, GestureHandlerRootView, Swipeable, TouchableOpacity as GestureTouchableOpacity } from 'react-native-gesture-handler';
+import {
+  APP_FONT_FAMILY,
+  FONT_MEDIUM,
+  FONT_SEMIBOLD,
+  RADIUS_LG,
+  RADIUS_MD,
+  THEME_ACCENT,
+  THEME_ACCENT_SOFT,
+  THEME_BG,
+  THEME_BORDER,
+  THEME_CARD,
+  THEME_DANGER,
+  THEME_TEXT,
+  THEME_TEXT_BODY,
+  THEME_TEXT_SECONDARY,
+} from '../theme';
 import type { Todo } from '../todos';
 import { useRememberedScroll } from '../useRememberedScroll';
 
@@ -193,7 +209,7 @@ export function RoutineLogsScreen({ todo, onClose, onEdit, onAdd, onDelete, onEd
             <View style={styles.addBar}>
               <Pressable accessibilityRole="button" accessibilityLabel="Add routine log"
                 style={styles.plus} onPress={startLog}>
-                <Ionicons name="add" size={28} color="#4C78FF" />
+                <Ionicons name="add" size={28} color="#FFFFFF" />
               </Pressable>
             </View>
           )}
@@ -205,43 +221,43 @@ export function RoutineLogsScreen({ todo, onClose, onEdit, onAdd, onDelete, onEd
 }
 const styles = StyleSheet.create({
   gestureRoot: { flex: 1 },
-  root: { flex: 1, backgroundColor: '#F5F6F8', paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 8 : 0 },
+  root: { flex: 1, backgroundColor: THEME_BG, paddingTop: Platform.OS === 'android' ? (StatusBar.currentHeight ?? 24) + 8 : 0 },
   navigation: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8 },
-  navigationTitle: { flex: 1, fontSize: 17, fontWeight: '600', color: '#252934' },
-  undo: { borderRadius: 4, backgroundColor: '#E8EEFF' },
-  icon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  navigationTitle: { flex: 1, fontFamily: APP_FONT_FAMILY, fontSize: 17, fontWeight: FONT_SEMIBOLD, color: THEME_TEXT, includeFontPadding: false },
+  undo: { borderRadius: 19, backgroundColor: THEME_ACCENT_SOFT },
+  icon: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
   body: { flex: 1 },
-  listContent: { width: '100%', maxWidth: 680, alignSelf: 'center', paddingHorizontal: 22, paddingBottom: 104 },
+  listContent: { width: '100%', maxWidth: 680, alignSelf: 'center', paddingHorizontal: 18, paddingBottom: 108 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 16 },
   titleStack: { flex: 1 },
-  title: { fontSize: 23, fontWeight: '600', color: '#1C1C1E', marginBottom: 8 },
-  routineContent: { fontSize: 16, lineHeight: 24, color: '#4B4F59', marginBottom: 10 },
-  secondary: { fontSize: 13, color: '#8E8E93', lineHeight: 19 },
-  addBar: { position: 'absolute', right: 22, bottom: 20 },
-  plus: { width: 56, height: 56, borderRadius: 6, backgroundColor: '#E8EEFF', alignItems: 'center', justifyContent: 'center' },
-  edit: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 14 },
-  editText: { fontSize: 13, color: '#8E8E93' },
-  composer: { backgroundColor: '#FFF', borderRadius: 4, padding: 16, marginHorizontal: 22, marginTop: 10, marginBottom: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: '#E5E7EC' },
-  composerTitle: { fontSize: 14, fontWeight: '600', color: '#252934', marginBottom: 8 },
-  input: { fontSize: 16, lineHeight: 23, minHeight: 64, maxHeight: 120, color: '#1C1C1E', textAlignVertical: 'top' },
-  composerActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 16, marginTop: 14 },
-  cancel: { padding: 10 },
-  save: { flexDirection: 'row', gap: 5, alignItems: 'center', backgroundColor: '#4C78FF', paddingHorizontal: 14, paddingVertical: 11, borderRadius: 4 },
-  saveText: { color: '#FFF', fontSize: 14, fontWeight: '600' },
-  error: { color: '#C44545', fontSize: 13 },
-  historyHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 24, marginBottom: 12 },
-  historyTitle: { fontSize: 16, fontWeight: '600', color: '#252934' },
-  swipeShell: { marginLeft: 20 },
-  deleteSlot: { width: 72 },
+  title: { fontFamily: APP_FONT_FAMILY, fontSize: 22, fontWeight: FONT_SEMIBOLD, color: THEME_TEXT, marginBottom: 6, letterSpacing: -0.2 },
+  routineContent: { fontFamily: APP_FONT_FAMILY, fontSize: 15.5, lineHeight: 23, color: THEME_TEXT_BODY, marginBottom: 8 },
+  secondary: { fontFamily: APP_FONT_FAMILY, fontSize: 13, color: THEME_TEXT_SECONDARY, lineHeight: 19 },
+  addBar: { position: 'absolute', right: 20, bottom: 22 },
+  plus: { width: 54, height: 54, borderRadius: 27, backgroundColor: THEME_ACCENT, alignItems: 'center', justifyContent: 'center', shadowColor: THEME_ACCENT, shadowOpacity: 0.28, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 6 },
+  edit: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 7, paddingVertical: 10, paddingHorizontal: 12, marginTop: 8, borderRadius: RADIUS_MD, backgroundColor: THEME_CARD, borderWidth: StyleSheet.hairlineWidth, borderColor: THEME_BORDER },
+  editText: { fontFamily: APP_FONT_FAMILY, fontSize: 13, fontWeight: FONT_MEDIUM, color: THEME_TEXT_SECONDARY, includeFontPadding: false },
+  composer: { backgroundColor: THEME_CARD, borderRadius: RADIUS_LG, padding: 16, marginHorizontal: 18, marginTop: 10, marginBottom: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: THEME_BORDER, shadowColor: '#0F172A', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 3 },
+  composerTitle: { fontFamily: APP_FONT_FAMILY, fontSize: 14, fontWeight: FONT_SEMIBOLD, color: THEME_TEXT, marginBottom: 8 },
+  input: { fontFamily: APP_FONT_FAMILY, fontSize: 15.5, lineHeight: 23, minHeight: 64, maxHeight: 120, color: THEME_TEXT, textAlignVertical: 'top' },
+  composerActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12, marginTop: 14 },
+  cancel: { paddingHorizontal: 14, paddingVertical: 10 },
+  save: { flexDirection: 'row', gap: 6, alignItems: 'center', backgroundColor: THEME_ACCENT, paddingHorizontal: 16, paddingVertical: 11, borderRadius: RADIUS_MD },
+  saveText: { fontFamily: APP_FONT_FAMILY, color: '#FFF', fontSize: 14, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
+  error: { fontFamily: APP_FONT_FAMILY, color: THEME_DANGER, fontSize: 13 },
+  historyHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 22, marginBottom: 10 },
+  historyTitle: { fontFamily: APP_FONT_FAMILY, fontSize: 16, fontWeight: FONT_SEMIBOLD, color: THEME_TEXT, includeFontPadding: false },
+  swipeShell: { marginBottom: 8, borderRadius: RADIUS_LG, overflow: 'hidden' },
+  deleteSlot: { width: 74 },
   deleteTouchContainer: { flex: 1, width: '100%' },
-  deleteAction: { flex: 1, height: '100%', width: '100%', backgroundColor: '#D14A42', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  deleteLabel: { color: '#FFF', fontSize: 12, fontWeight: '500' },
-  entry: { minHeight: 80, backgroundColor: '#F5F6F8', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E2E5EB', paddingVertical: 18 },
-  entryPressed: { backgroundColor: '#E8EEFF' },
-  entryHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  deleteAction: { flex: 1, height: '100%', width: '100%', backgroundColor: THEME_DANGER, alignItems: 'center', justifyContent: 'center', gap: 4 },
+  deleteLabel: { fontFamily: APP_FONT_FAMILY, color: '#FFF', fontSize: 12, fontWeight: FONT_MEDIUM },
+  entry: { minHeight: 72, backgroundColor: THEME_CARD, borderRadius: RADIUS_LG, borderWidth: StyleSheet.hairlineWidth, borderColor: THEME_BORDER, paddingHorizontal: 16, paddingVertical: 14 },
+  entryPressed: { backgroundColor: THEME_ACCENT_SOFT },
+  entryHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
   entryDate: { flex: 1, marginBottom: 0 },
-  date: { fontSize: 12, color: '#8E8E93', marginBottom: 8 },
-  note: { fontSize: 16, lineHeight: 24, color: '#252934' },
-  endOfLogs: { textAlign: 'center', color: '#8E8E93', fontSize: 12, paddingTop: 24 },
-  empty: { marginLeft: 20, paddingVertical: 24 },
+  date: { fontFamily: APP_FONT_FAMILY, fontSize: 12, fontWeight: FONT_MEDIUM, color: THEME_TEXT_SECONDARY, marginBottom: 6 },
+  note: { fontFamily: APP_FONT_FAMILY, fontSize: 15, lineHeight: 22, color: THEME_TEXT },
+  endOfLogs: { fontFamily: APP_FONT_FAMILY, textAlign: 'center', color: THEME_TEXT_SECONDARY, fontSize: 12, paddingTop: 20 },
+  empty: { paddingVertical: 24 },
 });

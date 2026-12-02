@@ -33,6 +33,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
+import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import React, {
   useCallback,
   useDeferredValue,
@@ -53,7 +54,6 @@ import {
   Easing,
   FlatList,
   type FlatListProps,
-  type ListRenderItem,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -294,8 +294,6 @@ import {
   createTodoSortComparator,
   estimateTodoListOffsetForId,
   flattenTodoListRows,
-  TODO_GROUPED_ROW_ESTIMATE,
-  TODO_GROUPED_ROW_BATCH_SIZE,
   TODO_LIST_CONTENT_TOP_PADDING,
   TODO_LIST_ROW_GAP,
   TODO_ROW_DIVIDER_HEIGHT,
@@ -2033,10 +2031,7 @@ const REPEATING_TODO_COMPLETION_FEEDBACK_MS = 420;
 const UNDO_HISTORY_LIMIT = APP_HISTORY_LIMIT;
 const HEADER_UNDO_VISIBLE_MS = 10000;
 const TODO_LIST_MAINTAIN_VISIBLE_CONTENT_POSITION = { disabled: true };
-// A grouped FlashList cell can contain a full batch. Keep the next batch
-// engaged so a fast fling cannot outrun rendering and briefly expose a blank.
-const TODO_LIST_DRAW_DISTANCE =
-  TODO_GROUPED_ROW_ESTIMATE * TODO_GROUPED_ROW_BATCH_SIZE;
+const TODO_LIST_DRAW_DISTANCE = 144;
 const QUICK_PRESET_NAV_DOUBLE_TAP_MS = 350;
 const WIDGET_NEW_ITEM_FOCUS_DELAYS_MS = [120, 480, 1100] as const;
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
@@ -2055,20 +2050,6 @@ const getTodoListItemKey = (item: VisibleTodoListRow) => {
   }
 
   return `${item.type}:${item.id}`;
-};
-
-const getTodoListItemType = (item: VisibleTodoListRow) => {
-  if (item.type === 'sectionHeader') {
-    return !item.isCollapsed && item.count === 0
-      ? 'sectionHeaderEmpty'
-      : 'sectionHeader';
-  }
-
-  if (item.type === 'groupedTodoBatch') {
-    return 'groupedTodoBatch';
-  }
-
-  return item.type;
 };
 
 const getAppTodoListItemKey = (item: AppTodoListRow) => {
@@ -2095,37 +2076,7 @@ const getAppTodoListItemKey = (item: AppTodoListRow) => {
   return getTodoListItemKey(item);
 };
 
-const getAppTodoListItemType = (item: AppTodoListRow) => {
-  if (item.type === 'searchItemEmpty') {
-    return 'searchItemEmpty';
-  }
-
-  if (item.type === 'searchPresetHeader') {
-    return !item.isCollapsed && item.count === 0
-      ? 'searchPresetHeaderEmpty'
-      : 'searchPresetHeader';
-  }
-
-  if (item.type === 'searchListHeader') {
-    return !item.isCollapsed && item.count === 0
-      ? 'searchListHeaderEmpty'
-      : 'searchListHeader';
-  }
-
-  if (item.type === 'searchPresetTodo') {
-    return 'searchPresetTodo';
-  }
-
-  if (item.type === 'searchListTodo') {
-    return 'searchListTodo';
-  }
-
-  if (item.type === 'searchItemTodo') {
-    return 'searchItemTodo';
-  }
-
-  return getTodoListItemType(item);
-};
+const getAppTodoListItemType = (item: AppTodoListRow) => item.type;
 
 type TodoListSectionGapRow = Extract<VisibleTodoListRow, { type: 'sectionGap' }>;
 
@@ -6054,11 +6005,20 @@ function useRowAction<Args extends unknown[], Result>(action: (...args: Args) =>
   return useCallback((...args: Args) => actionRef.current(...args), []);
 }
 
-type TodoFlatListProps = Omit<FlatListProps<AppTodoListRow>, 'data'> & {
-  ref: React.Ref<FlatList<AppTodoListRow>>;
+type TodoListHandle = Pick<FlashListRef<AppTodoListRow>, 'scrollToOffset'>;
+type RenderTodoListItem = (info: { item: AppTodoListRow }) => React.ReactElement | null;
+type TodoFlatListProps = Pick<FlatListProps<AppTodoListRow>,
+  'alwaysBounceVertical' | 'bounces' | 'contentContainerStyle' | 'extraData' |
+  'keyExtractor' | 'keyboardDismissMode' | 'keyboardShouldPersistTaps' |
+  'ListEmptyComponent' | 'ListFooterComponent' | 'ListHeaderComponent' |
+  'ListHeaderComponentStyle' | 'onContentSizeChange' | 'onLayout' | 'onScroll' |
+  'onScrollBeginDrag' | 'scrollEventThrottle' | 'showsVerticalScrollIndicator' | 'style'
+> & {
+  ref: React.RefObject<TodoListHandle | null>;
   data: AppTodoListRow[] | null;
   todoRows: TodoListRow[];
   expansion: TodoSectionExpansionStore;
+  renderItem: RenderTodoListItem;
   watchExpansion?: boolean;
 };
 
@@ -6078,11 +6038,41 @@ const TodoFlatList = React.memo(function TodoFlatList({
     getEmptyCollapsedSections,
   );
   const rows = useMemo(() => data ?? flattenTodoListRows(todoRows, collapsed), [collapsed, data, todoRows]);
-  return <FlatList {...props} ref={ref} data={rows} />;
+  const attachList = useCallback((list: TodoListHandle | null) => {
+    ref.current = list;
+  }, [ref]);
+
+  if (Platform.OS === 'web') {
+    return (
+      <FlatList
+        {...props}
+        ref={attachList}
+        data={rows}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        removeClippedSubviews={false}
+        updateCellsBatchingPeriod={16}
+        windowSize={5}
+      />
+    );
+  }
+
+  return (
+    <FlashList
+      {...props}
+      ref={attachList}
+      data={rows}
+      drawDistance={TODO_LIST_DRAW_DISTANCE}
+      getItemType={getAppTodoListItemType}
+      maintainVisibleContentPosition={TODO_LIST_MAINTAIN_VISIBLE_CONTENT_POSITION}
+      maxItemsInRecyclePool={32}
+      style={StyleSheet.flatten(props.style)}
+    />
+  );
 });
 
 type PresetDeckPageProps = {
-  activeListRef: React.MutableRefObject<FlatList<AppTodoListRow> | null>;
+  activeListRef: React.MutableRefObject<TodoListHandle | null>;
   activeScrollRestoreRef: React.MutableRefObject<(() => void) | null>;
   contentContainerStyle: StyleProp<ViewStyle>;
   todoRows: TodoListRow[];
@@ -6099,7 +6089,7 @@ type PresetDeckPageProps = {
   memoryKey: string;
   onActiveScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
   onSyncActiveOffset: (offset: number) => void;
-  renderItem: ListRenderItem<AppTodoListRow>;
+  renderItem: RenderTodoListItem;
 };
 
 const PresetDeckPage = React.memo(function PresetDeckPage({
@@ -6122,7 +6112,7 @@ const PresetDeckPage = React.memo(function PresetDeckPage({
   onSyncActiveOffset,
   renderItem,
 }: PresetDeckPageProps) {
-  const listRef = useRef<FlatList<AppTodoListRow> | null>(null);
+  const listRef = useRef<TodoListHandle | null>(null);
   const currentOffsetRef = useRef(initialRestingOffset);
   const didInitScrollRef = useRef(false);
   const restoreFrameRef = useRef<number | null>(null);
@@ -6233,7 +6223,6 @@ const PresetDeckPage = React.memo(function PresetDeckPage({
         expansion={expansion}
         watchExpansion={isActive}
         extraData={extraData}
-        initialNumToRender={9}
         keyExtractor={keyExtractor}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
@@ -6241,18 +6230,14 @@ const PresetDeckPage = React.memo(function PresetDeckPage({
         ListFooterComponent={footerComponent}
         ListHeaderComponent={headerComponent}
         ListHeaderComponentStyle={listHeaderStyle}
-        maxToRenderPerBatch={4}
         onContentSizeChange={handleContentSizeChange}
         onLayout={handleLayout}
         onScroll={handleScroll}
         onScrollBeginDrag={handleScrollBeginDrag}
-        removeClippedSubviews={false}
         renderItem={renderItem}
         scrollEventThrottle={16}
         showsVerticalScrollIndicator={false}
         style={listStyle}
-        updateCellsBatchingPeriod={16}
-        windowSize={3}
       />
     </View>
   );
@@ -6721,7 +6706,7 @@ function TodoApp() {
   const todoDetailDraftTodoIdRef = useRef<string | null>(null);
   const todoDetailTitlePreviewHeightRef = useRef(34);
   const listMenuRef = useRef<GestureFlatList<BottomMenuItem> | null>(null);
-  const todoListRef = useRef<FlatList<AppTodoListRow> | null>(null);
+  const todoListRef = useRef<TodoListHandle | null>(null);
   const activeDeckScrollRestoreRef = useRef<(() => void) | null>(null);
   const searchRequestIdRef = useRef(0);
   const scrollOffsetY = useRef(0);
@@ -7532,6 +7517,10 @@ function TodoApp() {
     settingsLoaded,
   ]);
 
+  const settingsHistory = useMemo<AppSettings['history']>(() => ({
+    redo: redoHistory,
+    undo: undoHistory,
+  }), [redoHistory, undoHistory]);
   const createSettingsSnapshot = useCallback((
     overrides: Partial<AppSettings> = {},
   ): AppSettings => ({
@@ -7548,10 +7537,7 @@ function TodoApp() {
     habitNotificationsPaused,
     habitQuietHoursEnabled,
     habitNotificationText,
-    history: cloneAppHistoryState({
-      redo: redoHistory,
-      undo: undoHistory,
-    }),
+    history: settingsHistory,
     dateLabelDisplayMode,
     hideDoneTodos,
     lastCreateTodoFilters,
@@ -7600,7 +7586,7 @@ function TodoApp() {
     presetLabelTagsSeeded,
     quickPresetNavIconNames,
     quickPresetNavPresetIds,
-    redoHistory,
+    settingsHistory,
     avoidedFilters,
     requiredFilters,
     selectedFilters,
@@ -7608,7 +7594,6 @@ function TodoApp() {
     showPresetPropertiesAboveSearch,
     todoGroupMode,
     todoSortMode,
-    undoHistory,
     widgetNewItemList,
   ]);
 
@@ -21409,99 +21394,90 @@ function TodoApp() {
         );
       }
 
-      if (item.type === 'groupedTodoBatch') {
+      if (item.type === 'groupedTodo') {
+        const { todo, isFirstInSection, isLastInSection, sectionLabel } = item;
+        const isPendingDelete = pendingDeleteIds.has(todo.id);
+        const isTodoMenuTarget =
+          !isPendingDelete &&
+          activeTodoMenuId === todo.id;
+        const isTodoMenuTargetHighlighted =
+          isTodoMenuTarget &&
+          activeTodoMenuHighlightId === todo.id;
+        const isSelected = selectedTodoIds.has(todo.id);
+        const isNewlyCreatedTodo =
+          newlyCreatedTodoHighlightId === todo.id;
+        const isRecentlyEditedTodo = recentlyEditedTodoIds.has(todo.id);
+        const isRepeatingCompletionFeedbackTodo =
+          repeatingTodoCompletionFeedbackIds.has(todo.id);
+        const shouldHighlightGroupedRow =
+          (
+            (isRecentlyEditedTodo ||
+              isNewlyCreatedTodo ||
+              isRepeatingCompletionFeedbackTodo) &&
+            !isTodoMenuTarget
+          ) ||
+          (todoSelectMode && isSelected);
+
+        const priorityRailStyle = getGroupedTodoPriorityRailStyle(todo);
+
         return (
-          <View style={styles.todoListItem}>
-            {item.todos.map((todo, batchIndex) => {
-              const sectionIndex = item.sectionStartIndex + batchIndex;
-              const isFirstInSection = sectionIndex === 0;
-              const isLastInSection = sectionIndex === item.sectionTodoCount - 1;
-              const isPendingDelete = pendingDeleteIds.has(todo.id);
-              const isTodoMenuTarget =
-                !isPendingDelete &&
-                activeTodoMenuId === todo.id;
-              const isTodoMenuTargetHighlighted =
-                isTodoMenuTarget &&
-                activeTodoMenuHighlightId === todo.id;
-              const isSelected = selectedTodoIds.has(todo.id);
-              const isNewlyCreatedTodo =
-                newlyCreatedTodoHighlightId === todo.id;
-              const isRecentlyEditedTodo = recentlyEditedTodoIds.has(todo.id);
-              const isRepeatingCompletionFeedbackTodo =
-                repeatingTodoCompletionFeedbackIds.has(todo.id);
-              const shouldHighlightGroupedRow =
-                (
-                  (isRecentlyEditedTodo ||
-                    isNewlyCreatedTodo ||
-                    isRepeatingCompletionFeedbackTodo) &&
-                  !isTodoMenuTarget
-                ) ||
-                (todoSelectMode && isSelected);
-
-              const priorityRailStyle = getGroupedTodoPriorityRailStyle(todo);
-
-              return (
-                <View
-                  key={todo.id}
-                  style={[
-                    styles.todoSectionGroupedShell,
-                    shouldHighlightGroupedRow && styles.todoSectionGroupedShellHighlighted,
-                    isLastInSection && styles.todoSectionGroupedShellLast,
-                  ]}
-                >
-                  {priorityRailStyle ? (
-                    <View
-                      pointerEvents="none"
-                      style={[
-                        styles.todoSectionPriorityRail,
-                        isLastInSection && styles.todoSectionPriorityRailLast,
-                        priorityRailStyle,
-                      ]}
-                    />
-                  ) : null}
-                  {!isFirstInSection ? (
-                    <View
-                      style={[
-                        styles.todoRowDivider,
-                        shouldHighlightGroupedRow && styles.todoRowDividerHighlighted,
-                      ]}
-                    />
-                  ) : null}
-                  <TodoRow
-                    dateStatusKey={dateStatusKey}
-                    dateLabelDisplayMode={dateLabelDisplayMode}
-                    filterColors={deferredFilterColors}
-                    isSelected={isSelected}
-                    item={todo}
-                    isMenuTarget={isTodoMenuTarget}
-                    isMenuTargetHighlighted={isTodoMenuTargetHighlighted}
-                    isNewlyCreated={isNewlyCreatedTodo}
-                    isRecentlyEdited={isRecentlyEditedTodo}
-                    isCompletionFeedback={isRepeatingCompletionFeedbackTodo}
-                    isPendingDelete={isPendingDelete}
-                    layout="grouped"
-                    metaTagVisibility={effectiveVisibility}
-                    onDelete={deleteRow}
-                    onCreateFromSettings={openRowSettingsCreate}
-                    onCreateFromSettingsHoldEnd={hideCreateFromSettingsCue}
-                    onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
-                    onEnterSelectMode={enterTodoSelectMode}
-                    onOpenContentLink={showTodoContentLinkOptions}
-                    onOpenDetail={openRowDetail}
-                    onOpenMenu={openMenuForTodoAction}
-                    onSetDone={setRowDone}
-                    onTouchStart={markTodoRowTouchStart(todo.id)}
-                    onToggleSelect={toggleTodoSelection}
-                    searchHighlightQuery={itemSearchHighlightQuery}
-                    selectMode={todoSelectMode}
-                    sectionLabel={item.sectionLabel}
-                    showOverdueMetaTags={showOverdueMetaTags}
-                    showPriorityRail={false}
-                    swipeDisabled={quickPresetScreenSwipeEnabled}
-                  />
-                </View>
-              );
-            })}
+          <View
+            style={[
+              styles.todoSectionGroupedShell,
+              shouldHighlightGroupedRow && styles.todoSectionGroupedShellHighlighted,
+              isLastInSection && styles.todoSectionGroupedShellLast,
+            ]}
+          >
+            {priorityRailStyle ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.todoSectionPriorityRail,
+                  isLastInSection && styles.todoSectionPriorityRailLast,
+                  priorityRailStyle,
+                ]}
+              />
+            ) : null}
+            {!isFirstInSection ? (
+              <View
+                style={[
+                  styles.todoRowDivider,
+                  shouldHighlightGroupedRow && styles.todoRowDividerHighlighted,
+                ]}
+              />
+            ) : null}
+            <TodoRow
+              dateStatusKey={dateStatusKey}
+              dateLabelDisplayMode={dateLabelDisplayMode}
+              filterColors={deferredFilterColors}
+              isSelected={isSelected}
+              item={todo}
+              isMenuTarget={isTodoMenuTarget}
+              isMenuTargetHighlighted={isTodoMenuTargetHighlighted}
+              isNewlyCreated={isNewlyCreatedTodo}
+              isRecentlyEdited={isRecentlyEditedTodo}
+              isCompletionFeedback={isRepeatingCompletionFeedbackTodo}
+              isPendingDelete={isPendingDelete}
+              layout="grouped"
+              metaTagVisibility={effectiveVisibility}
+              onDelete={deleteRow}
+              onCreateFromSettings={openRowSettingsCreate}
+              onCreateFromSettingsHoldEnd={hideCreateFromSettingsCue}
+              onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
+              onEnterSelectMode={enterTodoSelectMode}
+              onOpenContentLink={showTodoContentLinkOptions}
+              onOpenDetail={openRowDetail}
+              onOpenMenu={openMenuForTodoAction}
+              onSetDone={setRowDone}
+              onTouchStart={markTodoRowTouchStart(todo.id)}
+              onToggleSelect={toggleTodoSelection}
+              searchHighlightQuery={itemSearchHighlightQuery}
+              selectMode={todoSelectMode}
+              sectionLabel={sectionLabel}
+              showOverdueMetaTags={showOverdueMetaTags}
+              showPriorityRail={false}
+              swipeDisabled={quickPresetScreenSwipeEnabled}
+            />
           </View>
         );
       }
@@ -21602,7 +21578,7 @@ function TodoApp() {
   // pre-warmed pages share the same function identity. When a hidden page
   // becomes visible on swipe, its cells then don't all re-render.
   const todoItemRendererCacheRef = useRef<{
-    byKey: Map<string, ListRenderItem<AppTodoListRow>>;
+    byKey: Map<string, RenderTodoListItem>;
     factory: typeof createTodoItemRenderer | null;
   }>({ byKey: new Map(), factory: null });
   if (todoItemRendererCacheRef.current.factory !== createTodoItemRenderer) {
@@ -23226,7 +23202,6 @@ function TodoApp() {
                   todoRows={todoListRows}
                   expansion={sectionExpansion}
                   extraData={todoListExtraData}
-                  initialNumToRender={12}
                   keyboardDismissMode="on-drag"
                   keyboardShouldPersistTaps="handled"
                   keyExtractor={getAppTodoListItemKey}
@@ -23234,15 +23209,11 @@ function TodoApp() {
                   ListFooterComponent={todoListFooterComponent}
                   ListHeaderComponent={todoListHeaderComponent}
                   ListHeaderComponentStyle={styles.todoListHeaderChrome}
-                  maxToRenderPerBatch={10}
                   onScroll={handleCombinedTodoListScroll}
-                  removeClippedSubviews={false}
                   renderItem={renderTodoItem}
                   scrollEventThrottle={16}
                   showsVerticalScrollIndicator={false}
                   style={styles.todoListForeground}
-                  updateCellsBatchingPeriod={16}
-                  windowSize={5}
                 />
               ) : null}
               </View>

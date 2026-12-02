@@ -1512,6 +1512,8 @@ const normalizeAppHistorySnapshotRecord = (
   };
 };
 
+const savedHistorySnapshots = new WeakMap<object, AppHistorySnapshot>();
+
 export const normalizeAppHistorySnapshot = (
   value: unknown,
 ): AppHistorySnapshot | null => {
@@ -1519,10 +1521,15 @@ export const normalizeAppHistorySnapshot = (
     return null;
   }
 
-  return normalizeAppHistorySnapshotRecord(value);
+  const snapshot = normalizeAppHistorySnapshotRecord(value);
+  savedHistorySnapshots.set(snapshot, snapshot);
+  return snapshot;
 };
 
-const normalizeAppHistoryEntries = (value: unknown): AppHistoryEntry[] => {
+const normalizeAppHistoryEntries = (
+  value: unknown,
+  prepareSnapshot: typeof normalizeAppHistorySnapshot,
+): AppHistoryEntry[] => {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -1535,7 +1542,7 @@ const normalizeAppHistoryEntries = (value: unknown): AppHistoryEntry[] => {
         return null;
       }
 
-      const snapshot = normalizeAppHistorySnapshot(item.snapshot);
+      const snapshot = prepareSnapshot(item.snapshot);
       if (!snapshot) {
         return null;
       }
@@ -1559,7 +1566,10 @@ const normalizeAppHistoryEntries = (value: unknown): AppHistoryEntry[] => {
     .slice(0, APP_HISTORY_LIMIT);
 };
 
-export const normalizeAppHistoryState = (value: unknown): AppHistoryState => {
+const normalizeHistory = (
+  value: unknown,
+  prepareSnapshot: typeof normalizeAppHistorySnapshot,
+): AppHistoryState => {
   if (!isRecord(value)) {
     return {
       redo: [],
@@ -1568,16 +1578,20 @@ export const normalizeAppHistoryState = (value: unknown): AppHistoryState => {
   }
 
   return {
-    redo: normalizeAppHistoryEntries(value.redo),
-    undo: normalizeAppHistoryEntries(value.undo),
+    redo: normalizeAppHistoryEntries(value.redo, prepareSnapshot),
+    undo: normalizeAppHistoryEntries(value.undo, prepareSnapshot),
   };
 };
+
+export const normalizeAppHistoryState = (value: unknown): AppHistoryState => (
+  normalizeHistory(value, normalizeAppHistorySnapshot)
+);
 
 export const cloneAppHistoryState = (
   history: AppHistoryState,
 ): AppHistoryState => normalizeAppHistoryState(history);
 
-export const normalizeAppSettings = (value: unknown): AppSettings => {
+const normalizeSettings = (value: unknown, preparedHistory?: AppHistoryState): AppSettings => {
   if (!isRecord(value)) {
     return {
       ...DEFAULT_APP_SETTINGS,
@@ -1622,7 +1636,7 @@ export const normalizeAppSettings = (value: unknown): AppSettings => {
     ),
     normalizeQuickPresetDefaultsVersion(value.quickPresetDefaultsVersion),
   );
-  const normalizedHistory = normalizeAppHistoryState(value.history);
+  const normalizedHistory = preparedHistory ?? normalizeAppHistoryState(value.history);
   const history = quickPresetDefaults.removedUnintendedRecoveryPresets
     ? {
         redo: normalizedHistory.redo.filter((entry) => (
@@ -1697,6 +1711,22 @@ export const normalizeAppSettings = (value: unknown): AppSettings => {
   };
 };
 
+export const normalizeAppSettings = (value: unknown): AppSettings => normalizeSettings(value);
+
+// View preferences can change repeatedly without changing the undo history.
+// Normalize and serialize each immutable history snapshot only once on save.
+const historyForSave = new WeakMap<AppHistoryState, { normalized: AppHistoryState; json: string }>();
+
+const prepareHistorySnapshotForSave: typeof normalizeAppHistorySnapshot = (value) => {
+  if (!isRecord(value)) return null;
+  const cached = savedHistorySnapshots.get(value);
+  if (cached) return cached;
+
+  const snapshot = normalizeAppHistorySnapshot(value);
+  if (snapshot) savedHistorySnapshots.set(value, snapshot);
+  return snapshot;
+};
+
 export const appSettingsStore = {
   async load() {
     const stored = await AsyncStorage.getItem(STORAGE_KEY);
@@ -1724,13 +1754,21 @@ export const appSettingsStore = {
   },
 
   async save(settings: AppSettings) {
-    const normalized = normalizeAppSettings(settings);
+    let prepared = historyForSave.get(settings.history);
+    if (!prepared) {
+      const normalized = normalizeHistory(settings.history, prepareHistorySnapshotForSave);
+      prepared = { normalized, json: JSON.stringify(normalized) };
+      historyForSave.set(settings.history, prepared);
+    }
+    const { history, ...normalized } = normalizeSettings(settings, prepared.normalized);
+    const historyJson = history === prepared.normalized ? prepared.json : JSON.stringify(history);
+    const settingsJson = JSON.stringify({
+      ...normalized,
+      deletedTodos: cloneDeletedTodos(normalized.deletedTodos),
+    });
     await AsyncStorage.setItem(
       STORAGE_KEY,
-      JSON.stringify({
-        ...normalized,
-        deletedTodos: cloneDeletedTodos(normalized.deletedTodos),
-      }),
+      `${settingsJson.slice(0, -1)},"history":${historyJson}}`,
     );
   },
 };

@@ -16,7 +16,6 @@ new Function('require', 'exports', code)(
 const {
   createTodoSectionExpansionStore,
   flattenTodoListRows,
-  TODO_GROUPED_ROW_BATCH_SIZE,
 } = rowModule.exports;
 
 test('section changes publish the latest snapshot synchronously and stop after unsubscribe', () => {
@@ -33,9 +32,9 @@ test('section changes publish the latest snapshot synchronously and stop after u
   assert.deepEqual(snapshots, [['health'], ['health', 'finance']]);
 });
 
-test('toggling a Lists section keeps every header and reuses its batches on reopening', () => {
+test('toggling a Lists section keeps every header and reuses its individual task rows', () => {
   const section = (id, label, todos) => ({ type: 'section', id, label, count: todos.length, todos });
-  const financeTodos = Array.from({ length: TODO_GROUPED_ROW_BATCH_SIZE + 2 }, (_, index) => ({
+  const financeTodos = Array.from({ length: 42 }, (_, index) => ({
     id: `bill-${index}`,
   }));
   const rows = [
@@ -61,7 +60,10 @@ test('toggling a Lists section keeps every header and reuses its batches on reop
   assert.strictEqual(collapsedHeaders[0], pinned);
   assert.strictEqual(collapsedHeaders[2], archive);
   assert.equal(collapsed.some((row) => row.sectionLabel === 'Finance'), false);
-  assert.deepEqual(expanded.filter((row) => row.sectionLabel === 'Finance').flatMap((row) => row.todos), financeTodos);
+  const taskRows = expanded.filter((row) => row.type === 'groupedTodo' && row.sectionLabel === 'Finance');
+  assert.deepEqual(taskRows.map(({ todo }) => todo), financeTodos);
+  assert.equal(taskRows.filter(({ isFirstInSection }) => isFirstInSection).length, 1);
+  assert.equal(taskRows.filter(({ isLastInSection }) => isLastInSection).length, 1);
   assert.equal(reopened.length, expanded.length);
   reopened.forEach((row, index) => assert.strictEqual(row, expanded[index]));
 });

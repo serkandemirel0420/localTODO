@@ -29,7 +29,6 @@ export const TODO_GROUPED_ROW_ESTIMATE = 64;
 export const TODO_SECTION_HEADER_ESTIMATE = 52;
 export const TODO_SECTION_BODY_BOTTOM_PADDING = 12;
 export const TODO_ROW_DIVIDER_HEIGHT = StyleSheet.hairlineWidth;
-export const TODO_GROUPED_ROW_BATCH_SIZE = 2;
 const TODO_CONTENT_ROW_ESTIMATE = 22;
 
 const NOT_SECTIONED_LABEL = 'Not Sectioned';
@@ -71,12 +70,11 @@ export type VisibleTodoListRow =
     }
   | {
       id: string;
-      isLastBatch: boolean;
+      isFirstInSection: boolean;
+      isLastInSection: boolean;
       sectionLabel: string;
-      sectionStartIndex: number;
-      sectionTodoCount: number;
-      todos: Todo[];
-      type: 'groupedTodoBatch';
+      todo: Todo;
+      type: 'groupedTodo';
     };
 
 export function createTodoSectionExpansionStore() {
@@ -241,13 +239,13 @@ const collectListGroupsForLabels = (
 };
 
 type SectionHeaderRow = Extract<VisibleTodoListRow, { type: 'sectionHeader' }>;
-type GroupedTodoBatchRow = Extract<VisibleTodoListRow, { type: 'groupedTodoBatch' }>;
+type GroupedTodoRow = Extract<VisibleTodoListRow, { type: 'groupedTodo' }>;
 type PreparedVisibleRow = Extract<VisibleTodoListRow, { type: 'todo' }> | {
   type: 'section';
   header: SectionHeaderRow;
   collapsedHeader: SectionHeaderRow;
   todos: Todo[];
-  batches?: GroupedTodoBatchRow[];
+  taskRows?: GroupedTodoRow[];
 };
 
 const preparedVisibleRows = new WeakMap<TodoListRow[], {
@@ -257,7 +255,7 @@ const preparedVisibleRows = new WeakMap<TodoListRow[], {
 }>();
 
 // The section header owns its preceding gap. Only its task cells enter or leave
-// the list when the section is toggled, and batches can be reused when reopened.
+// the list when the section is toggled, and task rows can be reused when reopened.
 const prepareVisibleRows = (rows: TodoListRow[]): PreparedVisibleRow[] => (
   rows.map((row, index) => {
     const gapBefore = index > 0;
@@ -282,22 +280,16 @@ const prepareVisibleRows = (rows: TodoListRow[]): PreparedVisibleRow[] => (
   })
 );
 
-const createSectionBatches = (header: SectionHeaderRow, sectionTodos: Todo[]) => {
-  const batches: GroupedTodoBatchRow[] = [];
-  for (let start = 0; start < sectionTodos.length; start += TODO_GROUPED_ROW_BATCH_SIZE) {
-    const todos = sectionTodos.slice(start, start + TODO_GROUPED_ROW_BATCH_SIZE);
-    batches.push({
-      id: `${header.id}::batch:${start}`,
-      isLastBatch: start + todos.length === sectionTodos.length,
-      sectionLabel: header.label,
-      sectionStartIndex: start,
-      sectionTodoCount: sectionTodos.length,
-      todos,
-      type: 'groupedTodoBatch',
-    });
-  }
-  return batches;
-};
+const createSectionTaskRows = (header: SectionHeaderRow, todos: Todo[]): GroupedTodoRow[] => (
+  todos.map((todo, index) => ({
+    id: `${header.id.length}:${header.id}:${todo.id}`,
+    isFirstInSection: index === 0,
+    isLastInSection: index === todos.length - 1,
+    sectionLabel: header.label,
+    todo,
+    type: 'groupedTodo',
+  }))
+);
 
 export const flattenTodoListRows = (
   rows: TodoListRow[],
@@ -325,9 +317,9 @@ export const flattenTodoListRows = (
     }
 
     visible.push(row.header);
-    row.batches ??= createSectionBatches(row.header, row.todos);
-    for (const batch of row.batches) {
-      visible.push(batch);
+    row.taskRows ??= createSectionTaskRows(row.header, row.todos);
+    for (const taskRow of row.taskRows) {
+      visible.push(taskRow);
     }
   }
 

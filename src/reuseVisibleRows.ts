@@ -3,7 +3,7 @@ export function reuseVisibleRows<T extends { id: string; type: string }>(previou
   const byKey = new Map(previous.map((row) => [`${row.type}:${row.id}`, row]));
   return next.map((row) => {
     const old = byKey.get(`${row.type}:${row.id}`);
-    if (!old) return row;
+    if (!old || old === row) return row;
     const keys = Object.keys(row) as (keyof T)[];
     if (keys.length !== Object.keys(old).length) return row;
     const equal = keys.every((key) => {

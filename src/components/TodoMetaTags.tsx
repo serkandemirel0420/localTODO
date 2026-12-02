@@ -9,6 +9,7 @@ import {
   formatOverdueDaysLabel,
   isDateFilterDueToday,
   isDateFilterOverdue,
+  parseISODateLabel,
   type DateLabelDisplayMode,
 } from '../dates';
 import {
@@ -93,6 +94,24 @@ type TodoMetaTagsProps = {
 };
 
 const isOverdueStatusLabel = (label: string) => /overdue/i.test(label);
+
+let cachedDateStatusKey = '';
+let cachedDateStatusDate = new Date();
+
+const getDateForStatusKey = (dateStatusKey: string): Date => {
+  if (dateStatusKey && dateStatusKey === cachedDateStatusKey) {
+    return cachedDateStatusDate;
+  }
+
+  const parsed = dateStatusKey ? parseISODateLabel(dateStatusKey) : null;
+  if (parsed) {
+    cachedDateStatusKey = dateStatusKey;
+    cachedDateStatusDate = parsed;
+    return parsed;
+  }
+
+  return new Date();
+};
 
 function MetaTag({
   descriptor,
@@ -221,12 +240,12 @@ function buildMetaTags(
   priorityLabel: string | undefined,
   tagLabels: string[] | undefined,
   createdAt: number | undefined,
+  now: Date,
 ): MetaTagDescriptor[] {
   const tags: MetaTagDescriptor[] = [];
   const hasVisibleDateTag = Boolean(visibility.date && dateLabel);
 
   if (hasVisibleDateTag && dateLabel) {
-    const now = new Date();
     const lookupValue = formatDateFilterValue(dateLabel);
     const isOverdue = isOverdueStatusLabel(dateLabel)
       || isDateFilterOverdue(dateLabel, now, dateLabelAnchor);
@@ -345,6 +364,7 @@ function TodoMetaTagsComponent({
   dateLabel,
   dateLabelAnchor,
   dateLabelDisplayMode = 'exact',
+  dateStatusKey,
   done,
   filterColors,
   listLabel,
@@ -367,6 +387,7 @@ function TodoMetaTagsComponent({
     priorityLabel,
     tagLabels,
     createdAt,
+    getDateForStatusKey(dateStatusKey),
   );
   const statusIcons = buildStatusIcons(reminderValues, pinned, showReminderTimeLabel);
 

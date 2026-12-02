@@ -52,6 +52,8 @@ import {
   BackHandler,
   Easing,
   FlatList,
+  type FlatListProps,
+  type ListRenderItem,
   Keyboard,
   KeyboardAvoidingView,
   Linking,
@@ -67,13 +69,14 @@ import {
   SafeAreaView,
   ScrollView,
   StatusBar,
+  type StyleProp,
   StyleSheet,
   Text,
   TextInput,
   useWindowDimensions,
   View,
+  type ViewStyle,
 } from 'react-native';
-import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import {
   FlatList as GestureFlatList,
   GestureHandlerRootView,
@@ -287,6 +290,7 @@ import {
 } from './src/presets';
 import {
   buildTodoListRows,
+  createTodoSectionExpansionStore,
   createTodoSortComparator,
   estimateTodoListOffsetForId,
   flattenTodoListRows,
@@ -297,6 +301,8 @@ import {
   TODO_ROW_DIVIDER_HEIGHT,
   TODO_SECTION_GAP,
   type VisibleTodoListRow,
+  type TodoListRow,
+  type TodoSectionExpansionStore,
 } from './src/todoListRows';
 import { getEffectiveTodoDateLabels } from './src/todoDates';
 import { addRepeatInterval, advanceRepeatingTodoAfterDone } from './src/todoRecurrence';
@@ -1816,14 +1822,14 @@ const LIST_MENU_BOTTOM_OFFSET = 8;
 const LIST_MENU_OVERLAY_BOTTOM = BOTTOM_NAV_RESERVED_HEIGHT;
 const LIST_MENU_ONE_HANDED_SCROLL_RATIO = 0.35;
 const TODO_LIST_ONE_HANDED_SCROLL_RATIO = 0.95;
-const QUICK_PRESET_HEADER_SWIPE_DISTANCE = 34;
-const QUICK_PRESET_HEADER_SWIPE_VELOCITY = 420;
-const QUICK_PRESET_HEADER_SWIPE_ACTIVE_OFFSET_X: [number, number] = [-12, 12];
-const QUICK_PRESET_HEADER_SWIPE_FAIL_OFFSET_Y: [number, number] = [-8, 8];
-const QUICK_PRESET_SCREEN_SWIPE_DISTANCE = 22;
-const QUICK_PRESET_SCREEN_SWIPE_VELOCITY = 320;
-const QUICK_PRESET_SCREEN_SWIPE_ACTIVE_OFFSET_X: [number, number] = [-8, 8];
-const QUICK_PRESET_SCREEN_SWIPE_FAIL_OFFSET_Y: [number, number] = [-28, 28];
+const QUICK_PRESET_HEADER_SWIPE_DISTANCE = 12;
+const QUICK_PRESET_HEADER_SWIPE_VELOCITY = 180;
+const QUICK_PRESET_HEADER_SWIPE_ACTIVE_OFFSET_X: [number, number] = [-6, 6];
+const QUICK_PRESET_HEADER_SWIPE_FAIL_OFFSET_Y: [number, number] = [-28, 28];
+const QUICK_PRESET_SCREEN_SWIPE_DISTANCE = 12;
+const QUICK_PRESET_SCREEN_SWIPE_VELOCITY = 180;
+const QUICK_PRESET_SCREEN_SWIPE_ACTIVE_OFFSET_X: [number, number] = [-6, 6];
+const QUICK_PRESET_SCREEN_SWIPE_FAIL_OFFSET_Y: [number, number] = [-32, 32];
 const QUICK_PRESET_EMPTY_AREA_FLASH_MS = 140;
 const QUICK_PRESET_EMPTY_AREA_FLASH_COLOR = '#EEF1F4';
 const MENU_DISMISS_RELEASE = 52;
@@ -2032,7 +2038,6 @@ const TODO_LIST_MAINTAIN_VISIBLE_CONTENT_POSITION = { disabled: true };
 const TODO_LIST_DRAW_DISTANCE =
   TODO_GROUPED_ROW_ESTIMATE * TODO_GROUPED_ROW_BATCH_SIZE;
 const QUICK_PRESET_NAV_DOUBLE_TAP_MS = 350;
-const QUICK_PRESET_NAV_PRESS_DELAY_MS = 40;
 const WIDGET_NEW_ITEM_FOCUS_DELAYS_MS = [120, 480, 1100] as const;
 const SETTINGS_SAVE_DEBOUNCE_MS = 500;
 const INITIAL_FIREBASE_SYNC_BAR_MAX_MS = 5000;
@@ -2041,10 +2046,12 @@ const FORCE_TRUSTED_NATIVE_FIREBASE_UPLOAD =
   process.env.EXPO_PUBLIC_FORCE_TRUSTED_NATIVE_FIREBASE_UPLOAD === '1';
 const EMPTY_VISIBLE_TODO_LIST_ROWS: VisibleTodoListRow[] = [];
 const EMPTY_LIST_GROUP_LABELS: string[] = [];
+const EMPTY_TODOS: Todo[] = [];
+const EMPTY_BOTTOM_MENU_ITEMS: BottomMenuItem[] = [];
+const EMPTY_CREATE_COMMAND_ITEMS: CreateCommandItem[] = [];
 const getTodoListItemKey = (item: VisibleTodoListRow) => {
   if (item.type === 'sectionHeader') {
-    const collapseState = item.isCollapsed ? 'collapsed' : 'expanded';
-    return `section:${item.id}:${collapseState}:${item.count}:${item.label}`;
+    return `section:${item.id}`;
   }
 
   return `${item.type}:${item.id}`;
@@ -2052,8 +2059,9 @@ const getTodoListItemKey = (item: VisibleTodoListRow) => {
 
 const getTodoListItemType = (item: VisibleTodoListRow) => {
   if (item.type === 'sectionHeader') {
-    const collapseState = item.isCollapsed ? 'collapsed' : 'expanded';
-    return `sectionHeader:${item.id}:${collapseState}`;
+    return !item.isCollapsed && item.count === 0
+      ? 'sectionHeaderEmpty'
+      : 'sectionHeader';
   }
 
   if (item.type === 'groupedTodoBatch') {
@@ -2069,13 +2077,11 @@ const getAppTodoListItemKey = (item: AppTodoListRow) => {
   }
 
   if (item.type === 'searchPresetHeader') {
-    const collapseState = item.isCollapsed ? 'collapsed' : 'expanded';
-    return `search-preset:${item.preset.id}:${collapseState}:${item.count}:${item.matchesQuery ? 1 : 0}`;
+    return item.id;
   }
 
   if (item.type === 'searchListHeader') {
-    const collapseState = item.isCollapsed ? 'collapsed' : 'expanded';
-    return `search-list:${item.node.label}:${collapseState}:${item.count}:${item.matchesQuery ? 1 : 0}`;
+    return item.id;
   }
 
   if (
@@ -2095,13 +2101,15 @@ const getAppTodoListItemType = (item: AppTodoListRow) => {
   }
 
   if (item.type === 'searchPresetHeader') {
-    const collapseState = item.isCollapsed ? 'collapsed' : 'expanded';
-    return `searchPresetHeader:${item.preset.id}:${collapseState}`;
+    return !item.isCollapsed && item.count === 0
+      ? 'searchPresetHeaderEmpty'
+      : 'searchPresetHeader';
   }
 
   if (item.type === 'searchListHeader') {
-    const collapseState = item.isCollapsed ? 'collapsed' : 'expanded';
-    return `searchListHeader:${item.id}:${collapseState}`;
+    return !item.isCollapsed && item.count === 0
+      ? 'searchListHeaderEmpty'
+      : 'searchListHeader';
   }
 
   if (item.type === 'searchPresetTodo') {
@@ -3751,17 +3759,25 @@ const countFilters = (filters: SelectedFilters, includeReminderRows = false) =>
   filters.tag.length +
   filters.priority.length;
 
-const normalizeFilterValues = (filters: TodoFilters) => ({
-  date: [...filters.date].sort(),
-  list: [...filters.list].sort(),
-  priority: [...filters.priority].sort(),
-  reminder: [...filters.reminder].sort(),
-  tag: [...filters.tag].sort(),
-});
-
 const filterValueListsEqual = (first: string[], second: string[]) => {
+  if (first === second) {
+    return true;
+  }
+
   if (first.length !== second.length) {
     return false;
+  }
+
+  if (first.length === 0) {
+    return true;
+  }
+
+  if (first.length === 1) {
+    return first[0] === second[0];
+  }
+
+  if (first.every((value, index) => value === second[index])) {
+    return true;
   }
 
   const firstValues = [...first].sort();
@@ -3791,8 +3807,16 @@ const dateFilterValuesIncludeExactDay = (
   });
 };
 
-const filtersEqual = (first: TodoFilters, second: TodoFilters): boolean =>
-  JSON.stringify(normalizeFilterValues(first)) === JSON.stringify(normalizeFilterValues(second));
+const filtersEqual = (first: TodoFilters, second: TodoFilters): boolean => (
+  first === second ||
+  (
+    filterValueListsEqual(first.date, second.date) &&
+    filterValueListsEqual(first.list, second.list) &&
+    filterValueListsEqual(first.priority, second.priority) &&
+    filterValueListsEqual(first.reminder, second.reminder) &&
+    filterValueListsEqual(first.tag, second.tag)
+  )
+);
 
 const todoMutableValuesEqual = (first: Todo, second: Todo): boolean => (
   first.content === second.content &&
@@ -4585,6 +4609,72 @@ const todoMatchesPreparedFilters = (
     todoMatchesRequiredFilters(todo, preparedFilters.required, now) &&
     todoMatchesAnyOptionalFilter(todo, preparedFilters.optional, now)
   );
+};
+
+type TodoListViewOptions = {
+  groupMode: TodoGroupMode;
+  sortMode: TodoSortMode;
+  orderedLabels: string[];
+  selectedListScope: string[];
+  useSubsection: boolean;
+  seedLabels: string[];
+};
+
+const createTodoListViewCache = (
+  todos: Todo[],
+  listMenuTree: ListMenuNode[],
+  hideDone: boolean,
+  dateLabelDisplayMode: DateLabelDisplayMode,
+  now: Date,
+) => {
+  const views = new Map<string, { sorted: Todo[]; getRows: () => TodoListRow[] }>();
+  const comparators = new Map<TodoSortMode, ReturnType<typeof createTodoSortComparator>>();
+
+  return (
+    filters: SelectedFilters,
+    required: SelectedFilters,
+    avoided: SelectedFilters,
+    options: TodoListViewOptions,
+  ) => {
+    const { groupMode, sortMode, orderedLabels, selectedListScope, useSubsection, seedLabels } = options;
+    const key = JSON.stringify([
+      filters, required, avoided, groupMode, sortMode, useSubsection,
+      useSubsection ? selectedListScope : null,
+      groupMode === 'list' ? [orderedLabels, seedLabels] : null,
+    ]);
+    const cached = views.get(key);
+    if (cached) {
+      views.delete(key);
+      views.set(key, cached);
+      return cached;
+    }
+
+    let comparator = comparators.get(sortMode);
+    if (!comparator) {
+      comparator = createTodoSortComparator(sortMode, now);
+      comparators.set(sortMode, comparator);
+    }
+    const prepared = prepareTodoFilterMatch(filters, required, avoided, listMenuTree);
+    const showDone = !hideDone || groupMode === 'status';
+    const sorted = todos.filter((todo) => (
+      (showDone || !todo.done) && todoMatchesPreparedFilters(todo, prepared, now)
+    )).sort(comparator);
+    let rows: TodoListRow[] | undefined;
+    const view = {
+      sorted,
+      getRows: () => rows ??= buildTodoListRows(
+        sorted, groupMode, sortMode, orderedLabels, listMenuTree,
+        selectedListScope, useSubsection, dateLabelDisplayMode, seedLabels, now,
+      ),
+    };
+
+    if (views.size >= QUICK_PRESET_NAV_MAX_SLOT_COUNT + 4) {
+      const oldest = views.keys().next();
+      if (!oldest.done) views.delete(oldest.value);
+    }
+    views.set(key, view);
+    return view;
+  };
 };
 
 const todoHasDateInRange = (
@@ -5808,7 +5898,7 @@ function CreateCommandPalette({
   );
 }
 
-function CreateDrawerHost({
+const CreateDrawerHost = React.memo(function CreateDrawerHost({
   androidHostRef,
   children,
   onRequestClose,
@@ -5850,7 +5940,328 @@ function CreateDrawerHost({
       {children}
     </Modal>
   );
+}, (prev, next) => !prev.visible && !next.visible);
+
+// Expand/collapse changes a decorative sibling, leaving the native views that
+// contain the title free of clipping, borders, and elevation changes.
+type SectionHeaderCardProps = {
+  accessibilityHint?: string;
+  accessibilityLabel: string;
+  count: number;
+  emptyText: string;
+  isExpanded: boolean;
+  leading?: React.ReactNode;
+  metaInsidePressable?: boolean;
+  onLongPress?: () => void;
+  onPress: () => void;
+  onTouchStart?: (event: GestureResponderEvent) => void;
+  title: string;
+  titleMatched?: boolean;
+  trailing?: React.ReactNode;
+};
+
+function SectionHeaderCard({
+  accessibilityHint,
+  accessibilityLabel,
+  count,
+  emptyText,
+  isExpanded,
+  leading,
+  metaInsidePressable = false,
+  onLongPress,
+  onPress,
+  onTouchStart,
+  title,
+  titleMatched = false,
+  trailing,
+}: SectionHeaderCardProps) {
+  const meta = (
+    <View style={styles.sectionHeaderMeta}>
+      {trailing}
+      <Text style={styles.todoGroupCount}>{count}</Text>
+      <Ionicons
+        name={isExpanded ? 'chevron-up' : 'chevron-down'}
+        color={THEME_TEXT_SECONDARY}
+        size={15}
+      />
+    </View>
+  );
+
+  return (
+    <View collapsable={false} onTouchStart={onTouchStart}>
+      <View collapsable={false} style={styles.sectionHeaderRow}>
+        <View
+          key={isExpanded ? 'expanded-background' : 'collapsed-background'}
+          pointerEvents="none"
+          style={[styles.sectionHeaderBackground, !isExpanded && styles.sectionHeaderBackgroundCollapsed]}
+        />
+        <Pressable
+          accessibilityHint={accessibilityHint}
+          accessibilityLabel={accessibilityLabel}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: isExpanded }}
+          onLongPress={onLongPress}
+          onPress={onPress}
+          style={Platform.OS === 'android' ? styles.sectionHeaderPressable : ({ pressed }) => [
+            styles.sectionHeaderPressable, pressed && styles.todoGroupHeaderPressed,
+          ]}
+        >
+          {leading}
+          <Text
+            ellipsizeMode="tail"
+            numberOfLines={1}
+            style={[
+              styles.sectionHeaderTitle,
+              titleMatched && styles.searchPresetSectionTitleMatched,
+            ]}
+          >
+            {title}
+          </Text>
+          {metaInsidePressable ? meta : null}
+        </Pressable>
+        {metaInsidePressable ? null : meta}
+      </View>
+      {isExpanded && count === 0 ? (
+        <View style={styles.sectionEmptyBody}>
+          <Text style={styles.searchPresetSectionEmptyText}>{emptyText}</Text>
+        </View>
+      ) : null}
+    </View>
+  );
 }
+
+const TodoListCell = React.memo(function TodoListCell({
+  item,
+  renderRow,
+}: {
+  item: AppTodoListRow;
+  renderRow: (item: AppTodoListRow) => React.ReactElement | null;
+}) {
+  return renderRow(item);
+});
+
+const ignoreSectionUpdates = () => () => {};
+const EMPTY_COLLAPSED_SECTIONS = new Set<string>();
+const getEmptyCollapsedSections = () => EMPTY_COLLAPSED_SECTIONS;
+
+// A warmed row can keep its renderer across preset switches while its press
+// handlers still act on the currently committed app state.
+function useRowAction<Args extends unknown[], Result>(action: (...args: Args) => Result) {
+  const actionRef = useRef(action);
+  useLayoutEffect(() => {
+    actionRef.current = action;
+  }, [action]);
+  return useCallback((...args: Args) => actionRef.current(...args), []);
+}
+
+type TodoFlatListProps = Omit<FlatListProps<AppTodoListRow>, 'data'> & {
+  ref: React.Ref<FlatList<AppTodoListRow>>;
+  data: AppTodoListRow[] | null;
+  todoRows: TodoListRow[];
+  expansion: TodoSectionExpansionStore;
+  watchExpansion?: boolean;
+};
+
+// Only the visible list subscribes to user section toggles. Keep the app shell
+// and the warmed lists out of the render needed to show or hide a section.
+const TodoFlatList = React.memo(function TodoFlatList({
+  ref,
+  data,
+  todoRows,
+  expansion,
+  watchExpansion = true,
+  ...props
+}: TodoFlatListProps) {
+  const collapsed = useSyncExternalStore(
+    watchExpansion && data === null ? expansion.subscribe : ignoreSectionUpdates,
+    data === null ? expansion.getSnapshot : getEmptyCollapsedSections,
+    getEmptyCollapsedSections,
+  );
+  const rows = useMemo(() => data ?? flattenTodoListRows(todoRows, collapsed), [collapsed, data, todoRows]);
+  return <FlatList {...props} ref={ref} data={rows} />;
+});
+
+type PresetDeckPageProps = {
+  activeListRef: React.MutableRefObject<FlatList<AppTodoListRow> | null>;
+  activeScrollRestoreRef: React.MutableRefObject<(() => void) | null>;
+  contentContainerStyle: StyleProp<ViewStyle>;
+  todoRows: TodoListRow[];
+  expansion: TodoSectionExpansionStore;
+  emptyComponent: React.ReactElement | null;
+  extraData: unknown;
+  footerComponent: React.ReactElement | null;
+  headerComponent: React.ReactElement | null;
+  initialRestingOffset: number;
+  isActive: boolean;
+  keyExtractor: (item: AppTodoListRow) => string;
+  listHeaderStyle: StyleProp<ViewStyle>;
+  listStyle: StyleProp<ViewStyle>;
+  memoryKey: string;
+  onActiveScroll: (event: NativeSyntheticEvent<NativeScrollEvent>) => void;
+  onSyncActiveOffset: (offset: number) => void;
+  renderItem: ListRenderItem<AppTodoListRow>;
+};
+
+const PresetDeckPage = React.memo(function PresetDeckPage({
+  activeListRef,
+  activeScrollRestoreRef,
+  contentContainerStyle,
+  todoRows,
+  expansion,
+  emptyComponent,
+  extraData,
+  footerComponent,
+  headerComponent,
+  initialRestingOffset,
+  isActive,
+  keyExtractor,
+  listHeaderStyle,
+  listStyle,
+  memoryKey,
+  onActiveScroll,
+  onSyncActiveOffset,
+  renderItem,
+}: PresetDeckPageProps) {
+  const listRef = useRef<FlatList<AppTodoListRow> | null>(null);
+  const currentOffsetRef = useRef(initialRestingOffset);
+  const didInitScrollRef = useRef(false);
+  const restoreFrameRef = useRef<number | null>(null);
+  const userScrollingRef = useRef(false);
+  const layoutHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+
+  const cancelInitialScrollRestore = useCallback(() => {
+    didInitScrollRef.current = true;
+    if (restoreFrameRef.current !== null) {
+      cancelAnimationFrame(restoreFrameRef.current);
+      restoreFrameRef.current = null;
+    }
+  }, []);
+
+  const tryApplyInitialScroll = useCallback(() => {
+    if (
+      didInitScrollRef.current ||
+      layoutHeightRef.current <= 0 ||
+      contentHeightRef.current <= 0 ||
+      !listRef.current
+    ) {
+      return;
+    }
+
+    const maxOffset = Math.max(0, contentHeightRef.current - layoutHeightRef.current);
+    if (maxOffset <= 0 && initialRestingOffset > 0) {
+      return;
+    }
+
+    didInitScrollRef.current = true;
+    const savedOffset = uiMemoryStore.offset(memoryKey);
+    const wantedOffset = savedOffset ?? initialRestingOffset;
+    const targetOffset = Math.min(wantedOffset, maxOffset);
+
+    listRef.current.scrollToOffset({ animated: false, offset: targetOffset });
+    currentOffsetRef.current = targetOffset;
+    if (isActive) {
+      onSyncActiveOffset(targetOffset);
+    }
+    restoreFrameRef.current = requestAnimationFrame(() => {
+      restoreFrameRef.current = null;
+      listRef.current?.scrollToOffset({ animated: false, offset: targetOffset });
+    });
+  }, [initialRestingOffset, isActive, memoryKey, onSyncActiveOffset]);
+
+  useLayoutEffect(() => () => {
+    if (restoreFrameRef.current !== null) {
+      cancelAnimationFrame(restoreFrameRef.current);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!isActive) {
+      return;
+    }
+
+    activeListRef.current = listRef.current;
+    activeScrollRestoreRef.current = cancelInitialScrollRestore;
+    onSyncActiveOffset(currentOffsetRef.current);
+    return () => {
+      if (activeScrollRestoreRef.current === cancelInitialScrollRestore) {
+        activeScrollRestoreRef.current = null;
+      }
+    };
+  }, [activeListRef, activeScrollRestoreRef, cancelInitialScrollRestore, isActive, onSyncActiveOffset]);
+
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
+    layoutHeightRef.current = event.nativeEvent.layout.height;
+    tryApplyInitialScroll();
+  }, [tryApplyInitialScroll]);
+
+  const handleContentSizeChange = useCallback((_width: number, height: number) => {
+    contentHeightRef.current = height;
+    tryApplyInitialScroll();
+  }, [tryApplyInitialScroll]);
+
+  const handleScrollBeginDrag = useCallback(() => {
+    cancelInitialScrollRestore();
+    userScrollingRef.current = true;
+  }, [cancelInitialScrollRestore]);
+
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const offset = Math.max(0, event.nativeEvent.contentOffset.y);
+    currentOffsetRef.current = offset;
+    if (didInitScrollRef.current && userScrollingRef.current) {
+      uiMemoryStore.rememberOffset(memoryKey, offset);
+    }
+    if (isActive) {
+      onActiveScroll(event);
+    }
+  }, [isActive, memoryKey, onActiveScroll]);
+
+  return (
+    <View
+      collapsable={false}
+      importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
+      pointerEvents={isActive ? 'auto' : 'none'}
+      style={isActive ? styles.presetDeckPageActive : styles.presetDeckPageHidden}
+    >
+      <TodoFlatList
+        ref={listRef}
+        alwaysBounceVertical={false}
+        bounces={false}
+        contentContainerStyle={contentContainerStyle}
+        data={null}
+        todoRows={todoRows}
+        expansion={expansion}
+        watchExpansion={isActive}
+        extraData={extraData}
+        initialNumToRender={9}
+        keyExtractor={keyExtractor}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={emptyComponent}
+        ListFooterComponent={footerComponent}
+        ListHeaderComponent={headerComponent}
+        ListHeaderComponentStyle={listHeaderStyle}
+        maxToRenderPerBatch={4}
+        onContentSizeChange={handleContentSizeChange}
+        onLayout={handleLayout}
+        onScroll={handleScroll}
+        onScrollBeginDrag={handleScrollBeginDrag}
+        removeClippedSubviews={false}
+        renderItem={renderItem}
+        scrollEventThrottle={16}
+        showsVerticalScrollIndicator={false}
+        style={listStyle}
+        updateCellsBatchingPeriod={16}
+        windowSize={3}
+      />
+    </View>
+  );
+}, (prev, next) => (
+  !prev.isActive &&
+  !next.isActive &&
+  prev.todoRows === next.todoRows &&
+  prev.initialRestingOffset === next.initialRestingOffset
+));
 
 export default function App() {
   return <BiometricLockProvider><TodoApp /></BiometricLockProvider>;
@@ -6207,9 +6618,8 @@ function TodoApp() {
   const avoidedFiltersRef = useRef<TodoFilters>(cloneTodoFilters());
   const showOverdueMetaTagsRef = useRef(showOverdueMetaTags);
   const todoGroupModeRef = useRef<TodoGroupMode>(todoGroupMode);
-  const [collapsedTodoGroupIds, setCollapsedTodoGroupIds] = useState<Set<string>>(
-    () => new Set(),
-  );
+  const [sectionExpansion] = useState(createTodoSectionExpansionStore);
+  const setCollapsedTodoGroupIds = sectionExpansion.update;
   const [collapsedSearchPresetIds, setCollapsedSearchPresetIds] = useState<Set<string>>(
     () => new Set(),
   );
@@ -6311,7 +6721,8 @@ function TodoApp() {
   const todoDetailDraftTodoIdRef = useRef<string | null>(null);
   const todoDetailTitlePreviewHeightRef = useRef(34);
   const listMenuRef = useRef<GestureFlatList<BottomMenuItem> | null>(null);
-  const todoListRef = useRef<FlashListRef<AppTodoListRow> | null>(null);
+  const todoListRef = useRef<FlatList<AppTodoListRow> | null>(null);
+  const activeDeckScrollRestoreRef = useRef<(() => void) | null>(null);
   const searchRequestIdRef = useRef(0);
   const scrollOffsetY = useRef(0);
   const actualScrollOffsetY = useRef(0);
@@ -6391,6 +6802,7 @@ function TodoApp() {
   const didApplyTodoListInitialOffsetRef = useRef(false);
   const hadTodoListRowsRef = useRef(false);
   const listTouchStartRef = useRef({ pageX: 0, pageY: 0, timestamp: 0 });
+  const todoSectionHeaderTouchStartRef = useRef<number | null>(null);
   const todoSectionGapTouchRef = useRef(false);
   const todoListContentTouchStartRef = useRef(0);
   const todoRowTouchStartRef = useRef({
@@ -6405,9 +6817,8 @@ function TodoApp() {
   const lastSearchNavTapRef = useRef(0);
   const handledToggleAllTodoSectionsRequestRef = useRef(0);
   const lastQuickPresetNavTapRef = useRef({ presetId: '', timestamp: 0 });
-  const quickPresetNavPressStartedSwipeArmedRef = useRef(false);
   const didAddExistingPresetTagsRef = useRef(false);
-  const quickPresetNavPressInRef = useRef<string | null>(null);
+  const quickPresetHeaderSwipeHandledRef = useRef(false);
   const quickPresetScreenSwipeHandledRef = useRef(false);
   const quickPresetEmptyAreaFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quickPresetEmptyAreaFlashSuppressedUntilRef = useRef(0);
@@ -7124,7 +7535,7 @@ function TodoApp() {
   const createSettingsSnapshot = useCallback((
     overrides: Partial<AppSettings> = {},
   ): AppSettings => ({
-    collapsedTodoGroupIds: [...collapsedTodoGroupIds],
+    collapsedTodoGroupIds: [...sectionExpansion.getSnapshot()],
     customTags,
     deletedTodos,
     editorContentFontSize,
@@ -7165,7 +7576,7 @@ function TodoApp() {
       overrides.listMenuTree ?? listMenuTree,
     ),
   }), [
-    collapsedTodoGroupIds,
+    sectionExpansion,
     customTags,
     dateLabelDisplayMode,
     deletedTodos,
@@ -7472,24 +7883,32 @@ function TodoApp() {
       return;
     }
 
-    const saveTimer = setTimeout(() => {
-      // Settings hydration spans multiple renders. Wait until the state has
-      // settled before arming autosave so none of those renders masquerades as
-      // a user mutation and triggers a large startup Firebase write.
-      if (!settingsAutoSaveInitializedRef.current) {
-        settingsAutoSaveInitializedRef.current = true;
-        return;
-      }
+    let saveTimer: ReturnType<typeof setTimeout>;
+    const scheduleSave = () => {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        // Let settings hydration settle before arming autosave.
+        if (!settingsAutoSaveInitializedRef.current) {
+          settingsAutoSaveInitializedRef.current = true;
+          return;
+        }
 
-      persistAppSettings();
-    }, SETTINGS_SAVE_DEBOUNCE_MS);
+        persistAppSettings();
+      }, SETTINGS_SAVE_DEBOUNCE_MS);
+    };
+    scheduleSave();
+    const unsubscribe = sectionExpansion.subscribe(scheduleSave);
 
-    return () => clearTimeout(saveTimer);
+    return () => {
+      unsubscribe();
+      clearTimeout(saveTimer);
+    };
   }, [
     persistAppSettings,
     firebaseInitialSyncReady,
     settingsLoaded,
     createSettingsSnapshot,
+    sectionExpansion,
   ]);
 
   const devTestTodoCount = useMemo(
@@ -9919,48 +10338,35 @@ function TodoApp() {
     activePresetSectionFilterState.sectionIds.length > 0 &&
     activePresetSectionFilterMatches.length > 0
   );
-  const baseFilteredTodos = useMemo(() => {
-    if (navTab === 'search' && searchMode === 'item') {
-      return [];
+  const itemSearchIsPresetScoped = useMemo(() => {
+    if (navTab !== 'search' || searchMode !== 'item') {
+      return false;
     }
 
-    const now = dateStatusNow;
-    return todos
-      .filter((todo) => !hideDoneTodosForCurrentView || !todo.done)
-      .filter((todo) => todoMatchesPreparedFilters(
-        todo,
-        activePresetBaseFilterMatch,
-        now,
-      ));
+    return (
+      openMenuPresetId !== null ||
+      menuPresets.some((preset) => menuPresetMatchesState(
+        preset,
+        selectedFilters,
+        requiredFilters,
+        avoidedFilters,
+        effectiveSortMode,
+        effectiveGroupMode,
+        listOrderMode,
+        metaTagVisibility,
+      ))
+    );
   }, [
-    activePresetBaseFilterMatch,
-    dateStatusNow,
-    hideDoneTodosForCurrentView,
-    navTab,
-    searchMode,
-    todos,
-  ]);
-  const itemSearchIsPresetScoped = useMemo(() => (
-    openMenuPresetId !== null ||
-    menuPresets.some((preset) => menuPresetMatchesState(
-      preset,
-      selectedFilters,
-      requiredFilters,
-      avoidedFilters,
-      effectiveSortMode,
-      effectiveGroupMode,
-      listOrderMode,
-      metaTagVisibility,
-    ))
-  ), [
     avoidedFilters,
     effectiveGroupMode,
     effectiveSortMode,
     listOrderMode,
     menuPresets,
     metaTagVisibility,
+    navTab,
     openMenuPresetId,
     requiredFilters,
+    searchMode,
     selectedFilters,
   ]);
   const itemSearchUsesPresetScope = itemSearchIsPresetScoped && !hasSearchQuickFilters && !voiceSearchAcrossPresets;
@@ -12382,6 +12788,11 @@ function TodoApp() {
     todoListContentTouchStartRef.current = event.nativeEvent.timestamp;
   }, []);
 
+  const markTodoSectionHeaderTouchStart = useCallback((event: GestureResponderEvent) => {
+    todoSectionHeaderTouchStartRef.current = event.nativeEvent.timestamp;
+    markTodoListContentTouchStart(event);
+  }, [markTodoListContentTouchStart]);
+
   const handleListFrameTouchStart = useCallback((event: GestureResponderEvent) => {
     const { pageX, pageY, timestamp } = event.nativeEvent;
     listTouchStartRef.current = { pageX, pageY, timestamp };
@@ -12675,6 +13086,25 @@ function TodoApp() {
       return null;
     }
 
+    if (openMenuPresetId) {
+      const openCandidate = menuPresetById.get(openMenuPresetId);
+      if (
+        openCandidate &&
+        menuPresetMatchesState(
+          openCandidate,
+          selectedFilters,
+          requiredFilters,
+          avoidedFilters,
+          effectiveSortMode,
+          effectiveGroupMode,
+          listOrderMode,
+          metaTagVisibility,
+        )
+      ) {
+        return openCandidate;
+      }
+    }
+
     return menuPresets.find((preset) => menuPresetMatchesState(
       preset,
       selectedFilters,
@@ -12690,8 +13120,10 @@ function TodoApp() {
     effectiveGroupMode,
     effectiveSortMode,
     listOrderMode,
+    menuPresetById,
     metaTagVisibility,
     menuPresets,
+    openMenuPresetId,
     avoidedFilters,
     requiredFilters,
     selectedFilters,
@@ -12890,35 +13322,58 @@ function TodoApp() {
     () => createTodoSortComparator(todoListSortMode, dateStatusNow),
     [dateStatusNow, todoListSortMode],
   );
-  const sortedBaseFilteredTodos = useMemo(
-    () => [...baseFilteredTodos].sort(todoSortComparator),
-    [baseFilteredTodos, todoSortComparator],
-  );
+  // The active page and warmed pages use the same view. Swapping presets can
+  // reuse both the prepared data and the row identities already on screen.
+  const getCachedTodoListView = useMemo(() => createTodoListViewCache(
+    todos, listMenuTree, hideDoneTodos, dateLabelDisplayMode, dateStatusNow,
+  ), [dateLabelDisplayMode, dateStatusNow, hideDoneTodos, listMenuTree, todos]);
+  const activeTodoListView = useMemo(() => {
+    if ((navTab === 'search' && searchMode === 'item') || filteredTodoOverride !== null) {
+      return null;
+    }
+    return getCachedTodoListView(
+      activePresetBaseFilters, activePresetBaseRequiredFilters, activePresetBaseAvoidedFilters,
+      {
+        groupMode: todoListGroupMode,
+        sortMode: todoListSortMode,
+        orderedLabels: todoListOrderedListLabels,
+        selectedListScope: todoListSelectedListScope,
+        useSubsection: todoListUseSubsectionLayout,
+        seedLabels: seedListGroupLabels,
+      },
+    );
+  }, [
+    activePresetBaseAvoidedFilters, activePresetBaseFilters, activePresetBaseRequiredFilters,
+    filteredTodoOverride, getCachedTodoListView, navTab, searchMode, seedListGroupLabels,
+    todoListGroupMode, todoListOrderedListLabels, todoListSelectedListScope,
+    todoListSortMode, todoListUseSubsectionLayout,
+  ]);
   const sortedTodos = useMemo(() => {
     if (filteredTodoOverride !== null) {
       return [...filteredTodoOverride].sort(todoSortComparator);
     }
 
+    const sorted = activeTodoListView?.sorted ?? EMPTY_TODOS;
     if (!shouldApplyActivePresetSectionFilter) {
-      return sortedBaseFilteredTodos;
+      return sorted;
     }
 
     const now = dateStatusNow;
-    return sortedBaseFilteredTodos.filter((todo) => (
+    return sorted.filter((todo) => (
       activePresetSectionFilterMatches.some((preparedFilters) => (
         todoMatchesPreparedFilters(todo, preparedFilters, now)
       ))
     ));
   }, [
+    activeTodoListView,
     activePresetSectionFilterMatches,
     dateStatusNow,
     filteredTodoOverride,
     shouldApplyActivePresetSectionFilter,
-    sortedBaseFilteredTodos,
     todoSortComparator,
   ]);
   const todoListRows = useMemo(
-    () => buildTodoListRows(
+    () => sortedTodos === activeTodoListView?.sorted ? activeTodoListView.getRows() : buildTodoListRows(
       sortedTodos,
       todoListGroupMode,
       todoListSortMode,
@@ -12931,6 +13386,7 @@ function TodoApp() {
       dateStatusNow,
     ),
     [
+      activeTodoListView,
       dateLabelDisplayMode,
       dateStatusNow,
       listMenuTree,
@@ -12943,12 +13399,6 @@ function TodoApp() {
       todoListUseSubsectionLayout,
     ],
   );
-  const previousVisibleTodoListRows = useRef<VisibleTodoListRow[]>([]);
-  const visibleTodoListRows = useMemo(() => {
-    const rows = reuseVisibleRows(previousVisibleTodoListRows.current, flattenTodoListRows(todoListRows, collapsedTodoGroupIds));
-    previousVisibleTodoListRows.current = rows;
-    return rows;
-  }, [collapsedTodoGroupIds, todoListRows]);
   useEffect(() => {
     if (
       toggleAllTodoSectionsRequest === 0 ||
@@ -12958,6 +13408,8 @@ function TodoApp() {
     }
 
     handledToggleAllTodoSectionsRequestRef.current = toggleAllTodoSectionsRequest;
+    cancelTodoScrollRestoreRef.current?.();
+    activeDeckScrollRestoreRef.current?.();
     const sectionIds = todoListRows.flatMap((row) => (
       row.type === 'section' ? [row.id] : []
     ));
@@ -12966,7 +13418,6 @@ function TodoApp() {
       return;
     }
 
-    todoListRef.current?.clearLayoutCacheOnUpdate();
     setCollapsedTodoGroupIds((current) => {
       const shouldExpandAll = sectionIds.every((sectionId) => current.has(sectionId));
       const next = new Set(current);
@@ -12989,7 +13440,7 @@ function TodoApp() {
 
       return changed ? next : current;
     });
-  }, [toggleAllTodoSectionsRequest, todoListRows]);
+  }, [setCollapsedTodoGroupIds, toggleAllTodoSectionsRequest, todoListRows]);
   const pendingDeleteKey = useMemo(
     () => [...pendingDeleteIds].sort().join('|'),
     [pendingDeleteIds],
@@ -13006,10 +13457,6 @@ function TodoApp() {
     () => [...repeatingTodoCompletionFeedbackIds].sort().join('|'),
     [repeatingTodoCompletionFeedbackIds],
   );
-  const collapsedTodoGroupKey = useMemo(
-    () => [...collapsedTodoGroupIds].sort().join('|'),
-    [collapsedTodoGroupIds],
-  );
   const collapsedSearchPresetKey = useMemo(
     () => [...collapsedSearchPresetIds].sort().join('|'),
     [collapsedSearchPresetIds],
@@ -13022,9 +13469,6 @@ function TodoApp() {
     () => ({
       activeTodoMenuHighlightId,
       activeTodoMenuId,
-      collapsedTodoGroupKey,
-      collapsedSearchListKey,
-      collapsedSearchPresetKey,
       dateStatusKey,
       newlyCreatedTodoHighlightId,
       pendingDeleteKey,
@@ -13036,9 +13480,6 @@ function TodoApp() {
     [
       activeTodoMenuHighlightId,
       activeTodoMenuId,
-      collapsedTodoGroupKey,
-      collapsedSearchListKey,
-      collapsedSearchPresetKey,
       dateStatusKey,
       newlyCreatedTodoHighlightId,
       pendingDeleteKey,
@@ -13776,31 +14217,27 @@ function TodoApp() {
 
     return todoListGroupMode === 'none'
       ? buildItemSearchRows(sortedTodos)
-      : visibleTodoListRows;
+      : null;
   }, [
     hasItemSearchCriteria,
     navTab,
     searchMode,
     sortedTodos,
     todoListGroupMode,
-    visibleTodoListRows,
   ]);
-  const appTodoListData = useMemo<AppTodoListRow[]>(() => {
-    if (itemSearchRows) {
-      return itemSearchRows;
-    }
-
+  const previousSearchListRows = useRef<AppTodoListRow[]>([]);
+  const reusedSearchListRows = useMemo(() => {
     if (!showSearchPresetSections) {
-      return visibleTodoListRows;
+      previousSearchListRows.current = [];
+      return searchListRows;
     }
 
-    return searchListRows;
-  }, [
-    itemSearchRows,
-    searchListRows,
-    showSearchPresetSections,
-    visibleTodoListRows,
-  ]);
+    const rows = reuseVisibleRows(previousSearchListRows.current, searchListRows);
+    previousSearchListRows.current = rows;
+    return rows;
+  }, [searchListRows, showSearchPresetSections]);
+  const appTodoListData = itemSearchRows ?? (showSearchPresetSections ? reusedSearchListRows : null);
+  const appTodoListLength = (appTodoListData ?? todoListRows).length;
   const currentQuickPresetSwipeItemIndex = useMemo(() => {
     if (!focusedQuickPresetNavItem) {
       return -1;
@@ -13852,11 +14289,11 @@ function TodoApp() {
       return calculatedOffset;
     }
 
-    const adjustedOffset = appTodoListData.length > 0 && effectiveGroupMode !== 'none'
+    const adjustedOffset = appTodoListLength > 0 && effectiveGroupMode !== 'none'
       ? Math.max(LIST_MENU_ROW_HEIGHT, calculatedOffset - LIST_MENU_ROW_HEIGHT)
       : calculatedOffset;
 
-    if (appTodoListData.length === 0) {
+    if (appTodoListLength === 0) {
       return currentQuickPresetSwipeItemIndex >= 0
         ? calculatedOffset
         : 0;
@@ -13864,7 +14301,7 @@ function TodoApp() {
 
     return adjustedOffset;
   }, [
-    appTodoListData.length,
+    appTodoListLength,
     currentQuickPresetSwipeItemIndex,
     effectiveGroupMode,
     navTab,
@@ -13874,15 +14311,17 @@ function TodoApp() {
   const todoListSearchOffset = todoListOneHandedOffset;
   const todoListRestingOffset = todoListOneHandedOffset + HEADER_SEARCH_ROW_HEIGHT;
   const latestMenuPreset = menuPresets[menuPresets.length - 1] ?? null;
-  const currentPresetSummary = formatPresetSummary(
-    menuFilters,
-    menuRequiredFilters,
-    menuAvoidedFilters,
-    effectiveSortMode,
-    effectiveGroupMode,
-    listOrderMode,
-    metaTagVisibility,
-  );
+  const currentPresetSummary = menuMode === 'presets'
+    ? formatPresetSummary(
+        menuFilters,
+        menuRequiredFilters,
+        menuAvoidedFilters,
+        effectiveSortMode,
+        effectiveGroupMode,
+        listOrderMode,
+        metaTagVisibility,
+      )
+    : '';
   const editingMenuPreset = editingMenuPresetId
     ? menuPresetById.get(editingMenuPresetId) ?? null
     : null;
@@ -13922,6 +14361,10 @@ function TodoApp() {
       ),
   );
   const bottomMenuItems = useMemo<BottomMenuItem[]>(() => {
+    if (menuMode === null) {
+      return EMPTY_BOTTOM_MENU_ITEMS;
+    }
+
     if (menuMode === 'lists' || menuMode === 'presetLists') {
       return filterConfigListItems;
     }
@@ -14305,10 +14748,13 @@ function TodoApp() {
     return () => cancelAnimationFrame(frame);
   }, [todoListOneHandedOffset, todoListRestingOffset]);
 
+  const skipNextQuickPresetRememberedScroll =
+    pendingQuickPresetScrollOffsetRef.current !== null;
+
   useLayoutEffect(() => {
     const preservedOffset = pendingQuickPresetScrollOffsetRef.current;
     if (preservedOffset === null) {
-      return;
+      return undefined;
     }
 
     pendingQuickPresetScrollOffsetRef.current = null;
@@ -14321,11 +14767,10 @@ function TodoApp() {
       actualScrollOffsetY.current = preservedOffset;
     };
 
-    requestAnimationFrame(() => {
-      restoreScrollOffset();
-      requestAnimationFrame(restoreScrollOffset);
-    });
-  }, [appTodoListData.length, openQuickPresetNavSlotNumber]);
+    restoreScrollOffset();
+    const frame = requestAnimationFrame(restoreScrollOffset);
+    return () => cancelAnimationFrame(frame);
+  }, [appTodoListLength, openMenuPresetId, openQuickPresetNavSlotNumber]);
 
   useLayoutEffect(() => {
     const preservedOffset = pendingSearchReturnScrollOffsetRef.current;
@@ -14347,7 +14792,7 @@ function TodoApp() {
       restoreScrollOffset();
       requestAnimationFrame(restoreScrollOffset);
     });
-  }, [appTodoListData.length, navTab]);
+  }, [appTodoListLength, navTab]);
 
   useEffect(() => {
     if (navTab !== 'search' && pendingSearchReturnScrollOffsetRef.current === null) {
@@ -14433,14 +14878,22 @@ function TodoApp() {
 
   const notificationListRef = useRef<FlatList<NotificationLogListRow>>(null);
   const settingsScrollRef = useRef<GestureScrollView>(null);
+  const isNavbarDeckActive =
+    navTab === null &&
+    focusedQuickPresetNavItem?.preset != null &&
+    filteredTodoOverride === null;
+  const activeDeckPresetId = isNavbarDeckActive
+    ? focusedQuickPresetNavItem?.preset?.id ?? null
+    : null;
   const todoScreenKey = navTab === 'search' ? `search:${searchMode}`
     : openQuickPresetNavSlotNumber ? `navbar:${openQuickPresetNavSlotNumber}`
     : openMenuPresetId ? `preset:${openMenuPresetId}` : `screen:${navTab ?? 'todos'}`;
   const todoScrollMemory = useRememberedScroll(todoScreenKey, todoListRef, {
-    active: navTab !== 'notifications' && !settingsModalVisible && !filterConfigModalVisible &&
-      !routineLogsTodoId && !createDrawerVisible && !listMenuOpen,
+    active: !isNavbarDeckActive && navTab !== 'notifications' && !settingsModalVisible &&
+      !filterConfigModalVisible && !routineLogsTodoId && !createDrawerVisible && !listMenuOpen,
     fallback: todoListRestingOffset,
     onRestore: offset => { scrollOffsetY.current = offset; actualScrollOffsetY.current = offset; },
+    skipRestore: skipNextQuickPresetRememberedScroll,
   });
   const drivePickerScrollMemory = useRememberedScroll(`drive-picker:${googleDriveBackupPicker?.mode ?? 'closed'}`, googleDriveBackupPickerScrollRef, { active: googleDriveBackupPicker !== null });
   const notificationScrollMemory = useRememberedScroll('notifications', notificationListRef, {
@@ -14450,6 +14903,9 @@ function TodoApp() {
   const menuScrollMemory = useRememberedScroll(`menu:${menuEditOwner}:${activeTodoMenuId ?? openMenuPresetId ?? 'main'}:${menuMode ?? 'main'}`, listMenuRef, {
     active: listMenuOpen, fallback: listMenuOneHandedOffset,
   });
+
+  const cancelTodoScrollRestoreRef = useRef(todoScrollMemory.cancelRestore);
+  cancelTodoScrollRestoreRef.current = todoScrollMemory.cancelRestore;
 
   const toggleFilterValue = useCallback((filterKey: FilterKey, value: string) => {
     const toggleValue = (current: SelectedFilters) => {
@@ -15226,6 +15682,8 @@ function TodoApp() {
   ]);
 
   const toggleTodoGroupCollapsed = useCallback((groupId: string) => {
+    cancelTodoScrollRestoreRef.current();
+    activeDeckScrollRestoreRef.current?.();
     triggerSubtleHaptic();
     setCollapsedTodoGroupIds((current) => {
       const next = new Set(current);
@@ -15238,7 +15696,7 @@ function TodoApp() {
       next.add(groupId);
       return next;
     });
-  }, []);
+  }, [setCollapsedTodoGroupIds]);
 
   useEffect(() => {
     if (!showSearchPresetSections) {
@@ -15269,8 +15727,10 @@ function TodoApp() {
     const shouldExpand = presetIds.every((id) => searchPresetIdsCollapsedForRender.has(id)) &&
       listLabels.every((label) => searchListLabelsCollapsedForRender.has(label));
 
+    if (typeof cancelTodoScrollRestoreRef !== 'undefined') {
+      cancelTodoScrollRestoreRef.current();
+    }
     pendingSearchPresetScrollOffsetRef.current = actualScrollOffsetY.current;
-    todoListRef.current?.clearLayoutCacheOnUpdate();
     setCollapsedSearchPresetIds(new Set(shouldExpand ? [] : presetIds));
     setCollapsedSearchListLabels(new Set(shouldExpand ? [] : listLabels));
   }, [
@@ -15281,6 +15741,9 @@ function TodoApp() {
   ]);
 
   const toggleSearchPresetCollapsed = useCallback((presetId: string) => {
+    if (typeof cancelTodoScrollRestoreRef !== 'undefined') {
+      cancelTodoScrollRestoreRef.current();
+    }
     triggerSubtleHaptic();
     pendingSearchPresetScrollOffsetRef.current = actualScrollOffsetY.current;
     setCollapsedSearchPresetIds((current) => {
@@ -15297,6 +15760,9 @@ function TodoApp() {
   }, []);
 
   const toggleSearchListCollapsed = useCallback((listLabel: string) => {
+    if (typeof cancelTodoScrollRestoreRef !== 'undefined') {
+      cancelTodoScrollRestoreRef.current();
+    }
     triggerSubtleHaptic();
     pendingSearchPresetScrollOffsetRef.current = actualScrollOffsetY.current;
     setCollapsedSearchListLabels((current) => {
@@ -15330,10 +15796,9 @@ function TodoApp() {
       actualScrollOffsetY.current = preservedOffset;
     };
 
-    requestAnimationFrame(() => {
-      restoreScrollOffset();
-      requestAnimationFrame(restoreScrollOffset);
-    });
+    restoreScrollOffset();
+    const frame = requestAnimationFrame(restoreScrollOffset);
+    return () => cancelAnimationFrame(frame);
   }, [collapsedSearchListKey, collapsedSearchPresetKey, showSearchPresetSections]);
 
   const toggleMetaTagVisibility = useCallback((key: MetaTagKey) => {
@@ -15834,7 +16299,6 @@ function TodoApp() {
       }
     });
     if (command.action.kind === 'group' || command.action.kind === 'list') {
-      todoListRef.current?.clearLayoutCacheOnUpdate();
       setCollapsedTodoGroupIds(new Set());
     }
     triggerSubtleHaptic();
@@ -15846,6 +16310,10 @@ function TodoApp() {
   }, []);
 
   const createCommandItems = useMemo<CreateCommandItem[]>(() => {
+    if (!createCommandPaletteVisible) {
+      return EMPTY_CREATE_COMMAND_ITEMS;
+    }
+
     const dateMenuItems = getDateMenuItemsForDateLabels(
       CREATE_DRAWER_DATE_PICKER_MENU_ITEMS.filter((label) => (
         label !== REMINDER_PICKER_LABEL && label !== REPEAT_PICKER_LABEL
@@ -17330,7 +17798,7 @@ function TodoApp() {
       : { presetId: preset.id, timestamp };
     triggerSubtleHaptic();
     flushFilterConfigUndoBatch();
-    pendingQuickPresetScrollOffsetRef.current = actualScrollOffsetY.current;
+    pendingQuickPresetScrollOffsetRef.current = null;
     setFilterConfigModalVisible(false);
     setSettingsModalVisible(false);
     setNavTab(null);
@@ -17340,20 +17808,20 @@ function TodoApp() {
     });
     setOpenQuickPresetNavSlotNumber(slotNumber);
 
-    requestAnimationFrame(() => {
-      searchInputRef.current?.blur();
-      Keyboard.dismiss();
-    });
+    if (searchInputRef.current?.isFocused?.() || Keyboard.isVisible?.()) {
+      requestAnimationFrame(() => {
+        searchInputRef.current?.blur();
+        Keyboard.dismiss();
+      });
+    }
   }, [
     applyMenuPreset,
     flushFilterConfigUndoBatch,
   ]);
 
   const handleQuickPresetNavPress = useCallback((
-    preset: MenuPreset | null,
-    slotNumber: number,
+    { preset, slotNumber }: QuickPresetNavItem,
     event: GestureResponderEvent,
-    phase: 'press' | 'pressIn',
   ) => {
     if (!preset) {
       return;
@@ -17361,38 +17829,18 @@ function TodoApp() {
 
     const timestamp = event.nativeEvent.timestamp || Date.now();
 
-    if (phase === 'pressIn') {
-      quickPresetNavPressStartedSwipeArmedRef.current = quickPresetScreenSwipeArmed;
-      if (
-        quickPresetScreenSwipeArmed &&
-        focusedQuickPresetNavItem?.slotNumber === slotNumber
-      ) {
-        const lastTap = lastQuickPresetNavTapRef.current;
-        const elapsed = timestamp - lastTap.timestamp;
-        const isQuickSecondTap =
-          lastTap.presetId === preset.id &&
-          elapsed >= 0 &&
-          elapsed < QUICK_PRESET_NAV_DOUBLE_TAP_MS;
-
-        if (isQuickSecondTap) {
-          quickPresetNavPressInRef.current = preset.id;
-          applyQuickPresetNavPreset(preset, slotNumber, timestamp);
-          return;
-        }
-
-        quickPresetNavPressInRef.current = preset.id;
+    if (quickPresetScreenSwipeArmed && focusedQuickPresetNavItem?.slotNumber === slotNumber) {
+      const lastTap = lastQuickPresetNavTapRef.current;
+      const elapsed = timestamp - lastTap.timestamp;
+      if (lastTap.presetId !== preset.id || elapsed < 0 || elapsed >= QUICK_PRESET_NAV_DOUBLE_TAP_MS) {
         setQuickPresetScreenSwipeArmed(false);
         lastQuickPresetNavTapRef.current = { presetId: '', timestamp: 0 };
         triggerSubtleHaptic();
         return;
       }
-
-      setQuickPresetScreenSwipeArmed(true);
-    } else if (quickPresetNavPressInRef.current === preset.id) {
-      quickPresetNavPressInRef.current = null;
-      return;
     }
 
+    setQuickPresetScreenSwipeArmed(true);
     applyQuickPresetNavPreset(preset, slotNumber, timestamp);
   }, [
     applyQuickPresetNavPreset,
@@ -17406,13 +17854,15 @@ function TodoApp() {
       return;
     }
 
-    const wasScreenSwipeArmed = quickPresetNavPressStartedSwipeArmedRef.current;
-
+    if (focusedQuickPresetNavItem?.slotNumber !== slotNumber) {
+      applyQuickPresetNavPreset(targetItem.preset, slotNumber, Date.now());
+    }
     setHeldQuickPresetNavSlotNumber(slotNumber);
     lastQuickPresetNavTapRef.current = { presetId: '', timestamp: 0 };
     setToggleAllTodoSectionsRequest((current) => current + 1);
-    setQuickPresetScreenSwipeArmed(wasScreenSwipeArmed);
   }, [
+    applyQuickPresetNavPreset,
+    focusedQuickPresetNavItem?.slotNumber,
     quickPresetNavItems,
   ]);
 
@@ -17430,57 +17880,33 @@ function TodoApp() {
     quickPresetNavItems,
   ]);
 
-  const handleQuickPresetHeaderSwipeStateChange = useCallback((
-    event: PanGestureHandlerStateChangeEvent,
-  ) => {
-    const { state, translationX, velocityX } = event.nativeEvent;
-
-    if (
-      state !== State.END ||
-      !quickPresetHeaderSwipeEnabled ||
-      currentQuickPresetSwipeItemIndex < 0
-    ) {
-      return;
-    }
-
-    const hasDistance = Math.abs(translationX) >= QUICK_PRESET_HEADER_SWIPE_DISTANCE;
-    const hasVelocity = Math.abs(velocityX) >= QUICK_PRESET_HEADER_SWIPE_VELOCITY;
-    if (!hasDistance && !hasVelocity) {
-      return;
-    }
-
-    const direction = hasDistance
-      ? translationX < 0 ? 1 : -1
-      : velocityX < 0 ? 1 : -1;
-    applyQuickPresetSwipeDirection(direction);
-  }, [
-    applyQuickPresetSwipeDirection,
-    currentQuickPresetSwipeItemIndex,
-    quickPresetHeaderSwipeEnabled,
-  ]);
-
-  const applyQuickPresetScreenSwipeMotion = useCallback((
+  const tryTriggerQuickPresetSwipe = useCallback((
+    handledRef: React.MutableRefObject<boolean>,
+    enabled: boolean,
     translationX: number,
     velocityX: number,
+    minDistance: number,
+    minVelocity: number,
+    activeOffsetX: number,
   ) => {
     if (
-      quickPresetScreenSwipeHandledRef.current ||
-      !quickPresetScreenSwipeEnabled ||
+      handledRef.current ||
+      !enabled ||
       currentQuickPresetSwipeItemIndex < 0
     ) {
       return;
     }
 
     const absoluteTranslationX = Math.abs(translationX);
-    const hasDistance = absoluteTranslationX >= QUICK_PRESET_SCREEN_SWIPE_DISTANCE;
+    const hasDistance = absoluteTranslationX >= minDistance;
     const hasVelocity =
-      absoluteTranslationX >= QUICK_PRESET_SCREEN_SWIPE_ACTIVE_OFFSET_X[1] &&
-      Math.abs(velocityX) >= QUICK_PRESET_SCREEN_SWIPE_VELOCITY;
+      absoluteTranslationX >= activeOffsetX &&
+      Math.abs(velocityX) >= minVelocity;
     if (!hasDistance && !hasVelocity) {
       return;
     }
 
-    quickPresetScreenSwipeHandledRef.current = true;
+    handledRef.current = true;
     const direction = hasDistance
       ? translationX < 0 ? 1 : -1
       : velocityX < 0 ? 1 : -1;
@@ -17488,17 +17914,62 @@ function TodoApp() {
   }, [
     applyQuickPresetSwipeDirection,
     currentQuickPresetSwipeItemIndex,
-    quickPresetScreenSwipeEnabled,
   ]);
+
+  const handleQuickPresetHeaderSwipeGesture = useCallback((
+    event: PanGestureHandlerGestureEvent,
+  ) => {
+    tryTriggerQuickPresetSwipe(
+      quickPresetHeaderSwipeHandledRef,
+      quickPresetHeaderSwipeEnabled,
+      event.nativeEvent.translationX,
+      event.nativeEvent.velocityX,
+      QUICK_PRESET_HEADER_SWIPE_DISTANCE,
+      QUICK_PRESET_HEADER_SWIPE_VELOCITY,
+      QUICK_PRESET_HEADER_SWIPE_ACTIVE_OFFSET_X[1],
+    );
+  }, [quickPresetHeaderSwipeEnabled, tryTriggerQuickPresetSwipe]);
+
+  const handleQuickPresetHeaderSwipeStateChange = useCallback((
+    event: PanGestureHandlerStateChangeEvent,
+  ) => {
+    const { state, translationX, velocityX } = event.nativeEvent;
+
+    if (state === State.BEGAN) {
+      quickPresetHeaderSwipeHandledRef.current = false;
+      return;
+    }
+
+    if (state === State.END && !quickPresetHeaderSwipeHandledRef.current) {
+      tryTriggerQuickPresetSwipe(
+        quickPresetHeaderSwipeHandledRef,
+        quickPresetHeaderSwipeEnabled,
+        translationX,
+        velocityX,
+        QUICK_PRESET_HEADER_SWIPE_DISTANCE,
+        QUICK_PRESET_HEADER_SWIPE_VELOCITY,
+        QUICK_PRESET_HEADER_SWIPE_ACTIVE_OFFSET_X[1],
+      );
+    }
+
+    if (state === State.END || state === State.CANCELLED || state === State.FAILED) {
+      quickPresetHeaderSwipeHandledRef.current = false;
+    }
+  }, [quickPresetHeaderSwipeEnabled, tryTriggerQuickPresetSwipe]);
 
   const handleQuickPresetScreenSwipeGesture = useCallback((
     event: PanGestureHandlerGestureEvent,
   ) => {
-    applyQuickPresetScreenSwipeMotion(
+    tryTriggerQuickPresetSwipe(
+      quickPresetScreenSwipeHandledRef,
+      quickPresetScreenSwipeEnabled,
       event.nativeEvent.translationX,
       event.nativeEvent.velocityX,
+      QUICK_PRESET_SCREEN_SWIPE_DISTANCE,
+      QUICK_PRESET_SCREEN_SWIPE_VELOCITY,
+      QUICK_PRESET_SCREEN_SWIPE_ACTIVE_OFFSET_X[1],
     );
-  }, [applyQuickPresetScreenSwipeMotion]);
+  }, [quickPresetScreenSwipeEnabled, tryTriggerQuickPresetSwipe]);
 
   const handleQuickPresetScreenSwipeStateChange = useCallback((
     event: PanGestureHandlerStateChangeEvent,
@@ -17511,13 +17982,21 @@ function TodoApp() {
     }
 
     if (state === State.END && !quickPresetScreenSwipeHandledRef.current) {
-      applyQuickPresetScreenSwipeMotion(translationX, velocityX);
+      tryTriggerQuickPresetSwipe(
+        quickPresetScreenSwipeHandledRef,
+        quickPresetScreenSwipeEnabled,
+        translationX,
+        velocityX,
+        QUICK_PRESET_SCREEN_SWIPE_DISTANCE,
+        QUICK_PRESET_SCREEN_SWIPE_VELOCITY,
+        QUICK_PRESET_SCREEN_SWIPE_ACTIVE_OFFSET_X[1],
+      );
     }
 
     if (state === State.END || state === State.CANCELLED || state === State.FAILED) {
       quickPresetScreenSwipeHandledRef.current = false;
     }
-  }, [applyQuickPresetScreenSwipeMotion]);
+  }, [quickPresetScreenSwipeEnabled, tryTriggerQuickPresetSwipe]);
 
   const removeMenuPreset = useCallback((id: string) => {
     const removed = menuPresets.find((preset) => preset.id === id);
@@ -19647,7 +20126,7 @@ function TodoApp() {
   const createCurrentBackupPayload = useCallback(() => {
     const backupTodos = todos.filter((todo) => !pendingDeleteIds.has(todo.id));
     const payload = createBackupPayload(backupTodos, {
-      collapsedTodoGroupIds: [...collapsedTodoGroupIds],
+      collapsedTodoGroupIds: [...sectionExpansion.getSnapshot()],
       customTags,
       dateLabelDisplayMode,
       deletedTodos,
@@ -19686,7 +20165,7 @@ function TodoApp() {
       todoCount: backupTodos.length,
     };
   }, [
-    collapsedTodoGroupIds,
+    sectionExpansion,
     customTags,
     dateLabelDisplayMode,
     deletedTodos,
@@ -20183,64 +20662,12 @@ function TodoApp() {
       return null;
     }
 
-    const index = visibleTodoListRows.findIndex((row) => {
-      if (row.type === 'todo') {
-        return row.todo.id === id;
-      }
-
-      if (row.type === 'groupedTodoBatch') {
-        return row.todos.some((todo) => todo.id === id);
-      }
-
-      return false;
-    });
-
-    if (index < 0) {
+    const itemOffset = estimateTodoListOffsetForId(todoListRows, id, sectionExpansion.getSnapshot());
+    if (itemOffset === null) {
       return null;
     }
 
-    const getTargetOffset = () => {
-      const targetRow = visibleTodoListRows[index];
-
-      if (targetRow.type === 'groupedTodoBatch') {
-        const itemOffset = estimateTodoListOffsetForId(
-          todoListRows,
-          id,
-          collapsedTodoGroupIds,
-        );
-
-        return itemOffset === null
-          ? null
-          : itemOffset + todoListRestingOffset - TODO_MENU_TARGET_TOP_OFFSET;
-      }
-
-      const firstItemOffset = list.getFirstItemOffset();
-      const layout = list.getLayout(index);
-
-      if (layout) {
-        return layout.y + firstItemOffset - TODO_MENU_TARGET_TOP_OFFSET;
-      }
-
-      const itemOffset = estimateTodoListOffsetForId(
-        todoListRows,
-        id,
-        collapsedTodoGroupIds,
-      );
-
-      if (itemOffset === null) {
-        return null;
-      }
-
-      return itemOffset + todoListRestingOffset - TODO_MENU_TARGET_TOP_OFFSET;
-    };
-
-    const targetOffset = getTargetOffset();
-
-    if (targetOffset === null) {
-      return null;
-    }
-
-    const nextOffset = Math.max(0, targetOffset);
+    const nextOffset = Math.max(0, itemOffset + todoListRestingOffset - TODO_MENU_TARGET_TOP_OFFSET);
 
     if (Math.abs(scrollOffsetY.current - nextOffset) < 1) {
       return nextOffset;
@@ -20253,10 +20680,9 @@ function TodoApp() {
     });
     return nextOffset;
   }, [
-    collapsedTodoGroupIds,
+    sectionExpansion,
     todoListRows,
     todoListRestingOffset,
-    visibleTodoListRows,
   ]);
 
   const locateLatestWidgetTodo = useCallback(() => {
@@ -20308,18 +20734,20 @@ function TodoApp() {
     latestWidgetModalTodo,
   ]);
 
+  const watchSectionNavigation = latestWidgetLocateTodoId !== null || (activeTodoMenuId !== null && listMenuOpen);
+  const collapsedSectionsForNavigation = useSyncExternalStore(
+    watchSectionNavigation ? sectionExpansion.subscribe : ignoreSectionUpdates,
+    watchSectionNavigation ? sectionExpansion.getSnapshot : getEmptyCollapsedSections,
+    getEmptyCollapsedSections,
+  );
+
   useLayoutEffect(() => {
     const todoId = latestWidgetLocateTodoId;
     if (!todoId || latestWidgetModalTodoId !== null || navTab !== null) {
       return undefined;
     }
 
-    const targetIsVisible = visibleTodoListRows.some((row) => (
-      row.type === 'todo'
-        ? row.todo.id === todoId
-        : row.type === 'groupedTodoBatch' && row.todos.some((todo) => todo.id === todoId)
-    ));
-    if (!targetIsVisible) {
+    if (estimateTodoListOffsetForId(todoListRows, todoId, collapsedSectionsForNavigation) === null) {
       return undefined;
     }
 
@@ -20354,7 +20782,8 @@ function TodoApp() {
     latestWidgetModalTodoId,
     navTab,
     scrollTodoAboveMenu,
-    visibleTodoListRows,
+    collapsedSectionsForNavigation,
+    todoListRows,
   ]);
 
   const requestTodoMenuTargetScroll = useCallback((
@@ -20402,10 +20831,9 @@ function TodoApp() {
     return requestTodoMenuTargetScroll(activeTodoMenuId, { revealHighlight: true });
   }, [
     activeTodoMenuId,
-    collapsedTodoGroupIds,
+    collapsedSectionsForNavigation,
     listMenuOpen,
     requestTodoMenuTargetScroll,
-    visibleTodoListRows,
   ]);
 
   const openMenuForTodoAction = useCallback((id: string) => {
@@ -20464,6 +20892,12 @@ function TodoApp() {
   const handleTodoListFrameTouchEnd = useCallback((event: GestureResponderEvent) => {
     const { pageX, pageY, timestamp } = event.nativeEvent;
     const start = listTouchStartRef.current;
+    const sectionHeaderStart = todoSectionHeaderTouchStartRef.current;
+    todoSectionHeaderTouchStartRef.current = null;
+    if (!todoSelectMode && sectionHeaderStart !== null && sectionHeaderStart === start.timestamp) {
+      lastListTapRef.current = { pageX: 0, pageY: 0, timestamp: 0 };
+      return;
+    }
     const elapsed = timestamp - start.timestamp;
     const moved = Math.hypot(pageX - start.pageX, pageY - start.pageY);
     const startedOnListContent =
@@ -20542,10 +20976,18 @@ function TodoApp() {
     () => mergeCreateSectionFilters(requiredFilters, selectedFilters),
     [requiredFilters, selectedFilters],
   );
+  const currentCreateSectionFiltersRef = useRef(currentCreateSectionFilters);
+  currentCreateSectionFiltersRef.current = currentCreateSectionFilters;
+
+  const openRowDetail = useRowAction(openPresetTodoDetail);
+  const openRowSettingsCreate = useRowAction(openCreateDrawerFromTodoSettings);
+  const openSectionCreate = useRowAction(openCreateDrawerWithFilters);
+  const deleteRow = useRowAction(deleteTodo);
+  const setRowDone = useRowAction(setTodoDone);
 
   const renderTodoSectionAddButton = useCallback((
     accessibilityLabel: string,
-    sectionFilters: TodoFilters,
+    sectionFilters: TodoFilters | (() => TodoFilters),
   ) => {
     if (todoSelectMode) {
       return null;
@@ -20557,7 +20999,10 @@ function TodoApp() {
         accessibilityHint="Opens the new todo drawer for this section"
         accessibilityLabel={accessibilityLabel}
         hitSlop={6}
-        onPress={() => openCreateDrawerWithFilters(sectionFilters, searchQuery)}
+        onPress={() => openSectionCreate(
+          typeof sectionFilters === 'function' ? sectionFilters() : sectionFilters,
+          searchQuery,
+        )}
         style={({ pressed }) => [
           styles.todoSectionAddButton,
           pressed && styles.todoSectionAddButtonPressed,
@@ -20566,7 +21011,7 @@ function TodoApp() {
         <Ionicons color={NAV_ACCENT} name="add-circle-outline" size={20} />
       </Pressable>
     );
-  }, [openCreateDrawerWithFilters, searchQuery, todoSelectMode]);
+  }, [openSectionCreate, searchQuery, todoSelectMode]);
 
   const getGroupedTodoPriorityRailStyle = useCallback((todo: Todo) => {
     const priorityLabel = getBestOrderedFilterLabel(
@@ -20585,8 +21030,11 @@ function TodoApp() {
     return priorityTheme ? { backgroundColor: priorityTheme.accent } : null;
   }, [deferredFilterColors]);
 
-  const renderTodoItem = useCallback(
-    ({ item }: { item: AppTodoListRow }) => {
+  const createTodoItemRenderer = useCallback(
+    (
+      effectiveVisibility: MetaTagVisibility,
+      effectiveHideSectionAddButton: boolean,
+    ) => (item: AppTodoListRow): React.ReactElement | null => {
       if (item.type === 'searchItemEmpty') {
         return (
           <View style={styles.emptyState}>
@@ -20602,83 +21050,23 @@ function TodoApp() {
       }
 
       if (item.type === 'searchListHeader') {
-        const isExpanded = !item.isCollapsed;
-        const hasExpandedContent = isExpanded;
-        const headerLayoutKey = `${item.id}:${item.isCollapsed ? 'collapsed' : 'expanded'}`;
-
         return (
-          <View
-            key={headerLayoutKey}
-            collapsable={false}
+          <SectionHeaderCard
+            accessibilityHint="Tap to expand or collapse. Press and hold to edit hidden search keywords."
+            accessibilityLabel={`List ${item.node.label}, ${item.count} items`}
+            count={item.count}
+            emptyText="No matching items"
+            isExpanded={!item.isCollapsed}
+            onLongPress={() => openSettingsListKeywordPrompt(item.listIndex)}
+            onPress={() => toggleSearchListCollapsed(item.node.label)}
             onTouchStart={markTodoListContentTouchStart}
-          >
-            <View
-              collapsable={false}
-              style={[
-                styles.todoSectionCardShadow,
-                hasExpandedContent && styles.todoSectionCardShadowExpanded,
-              ]}
-            >
-              <View
-                style={[
-                  styles.todoSectionCard,
-                  hasExpandedContent && styles.todoSectionCardExpanded,
-                  styles.todoSectionHeader,
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityHint="Tap to expand or collapse. Press and hold to edit hidden search keywords."
-                  accessibilityLabel={`List ${item.node.label}, ${item.count} items`}
-                  accessibilityState={{ expanded: isExpanded }}
-                  collapsable={false}
-                  onLongPress={() => openSettingsListKeywordPrompt(item.listIndex)}
-                  onPress={() => toggleSearchListCollapsed(item.node.label)}
-                  style={({ pressed }) => [
-                    styles.todoSectionHeaderPressable,
-                    pressed && styles.todoGroupHeaderPressed,
-                  ]}
-                >
-                  <View collapsable={false} style={styles.todoSectionHeaderMain}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.todoSectionTitle,
-                        item.matchesQuery && styles.searchPresetSectionTitleMatched,
-                      ]}
-                    >
-                      {item.node.label}
-                    </Text>
-                  </View>
-                </Pressable>
-                <View style={styles.todoSectionHeaderMeta}>
-                  {renderTodoSectionAddButton(
-                    `Add todo to ${item.node.label}`,
-                    { ...cloneTodoFilters(), list: [item.node.label] },
-                  )}
-                  <Text style={styles.todoGroupCount}>{item.count}</Text>
-                  <Ionicons
-                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                    color={THEME_TEXT_SECONDARY}
-                    size={15}
-                  />
-                </View>
-              </View>
-              {isExpanded && item.count === 0 ? (
-                <View
-                  style={[
-                    styles.todoSectionGroupedShell,
-                    styles.todoSectionGroupedShellLast,
-                    styles.searchPresetSectionEmpty,
-                  ]}
-                >
-                  <Text style={styles.searchPresetSectionEmptyText}>
-                    No matching items
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
+            title={item.node.label}
+            titleMatched={item.matchesQuery}
+            trailing={renderTodoSectionAddButton(
+              `Add todo to ${item.node.label}`,
+              () => ({ ...cloneTodoFilters(), list: [item.node.label] }),
+            )}
+          />
         );
       }
 
@@ -20706,6 +21094,8 @@ function TodoApp() {
           ) ||
           (todoSelectMode && isSelected);
 
+        const priorityRailStyle = getGroupedTodoPriorityRailStyle(todo);
+
         return (
           <View style={styles.todoListItem}>
             {renderVisibleTodoRowGap(item.gapBefore)}
@@ -20716,13 +21106,13 @@ function TodoApp() {
                 item.isLastInList && styles.todoSectionGroupedShellLast,
               ]}
             >
-              {getGroupedTodoPriorityRailStyle(todo) ? (
+              {priorityRailStyle ? (
                 <View
                   pointerEvents="none"
                   style={[
                     styles.todoSectionPriorityRail,
                     item.isLastInList && styles.todoSectionPriorityRailLast,
-                    getGroupedTodoPriorityRailStyle(todo),
+                    priorityRailStyle,
                   ]}
                 />
               ) : null}
@@ -20748,15 +21138,15 @@ function TodoApp() {
                 isPendingDelete={isPendingDelete}
                 layout="grouped"
                 metaTagVisibility={metaTagVisibility}
-                onDelete={deleteTodo}
-                onCreateFromSettings={openCreateDrawerFromTodoSettings}
+                onDelete={deleteRow}
+                onCreateFromSettings={openRowSettingsCreate}
                 onCreateFromSettingsHoldEnd={hideCreateFromSettingsCue}
                 onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                 onEnterSelectMode={enterTodoSelectMode}
                 onOpenContentLink={showTodoContentLinkOptions}
-                onOpenDetail={openPresetTodoDetail}
+                onOpenDetail={openRowDetail}
                 onOpenMenu={openMenuForTodoAction}
-                onSetDone={setTodoDone}
+                onSetDone={setRowDone}
                 onTouchStart={markTodoRowTouchStart(todo.id)}
                 onToggleSelect={toggleTodoSelection}
                 searchHighlightQuery={itemSearchHighlightQuery}
@@ -20836,15 +21226,15 @@ function TodoApp() {
                 isPendingDelete={isPendingDelete}
                 layout="grouped"
                 metaTagVisibility={metaTagVisibility}
-                onDelete={deleteTodo}
-                onCreateFromSettings={openCreateDrawerFromTodoSettings}
+                onDelete={deleteRow}
+                onCreateFromSettings={openRowSettingsCreate}
                 onCreateFromSettingsHoldEnd={hideCreateFromSettingsCue}
                 onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                 onEnterSelectMode={enterTodoSelectMode}
                 onOpenContentLink={showTodoContentLinkOptions}
-                onOpenDetail={openPresetTodoDetail}
+                onOpenDetail={openRowDetail}
                 onOpenMenu={openMenuForTodoAction}
-                onSetDone={setTodoDone}
+                onSetDone={setRowDone}
                 onTouchStart={markTodoRowTouchStart(todo.id)}
                 onToggleSelect={toggleTodoSelection}
                 searchHighlightContent={false}
@@ -20860,108 +21250,38 @@ function TodoApp() {
       }
 
       if (item.type === 'searchPresetHeader') {
-        const isExpanded = !item.isCollapsed;
-        const hasExpandedContent = isExpanded;
-        const headerLayoutKey = `${item.id}:${item.isCollapsed ? 'collapsed' : 'expanded'}`;
-
         return (
-          <View
-            key={headerLayoutKey}
-            collapsable={false}
+          <SectionHeaderCard
+            accessibilityHint={
+              item.kind === 'saved'
+                ? 'Tap to expand or collapse. Press and hold to edit hidden search keywords.'
+                : 'Tap to expand or collapse.'
+            }
+            accessibilityLabel={`${
+              item.kind === 'property' ? 'Property' : 'Preset'
+            } ${item.preset.label}, ${item.count} items`}
+            count={item.count}
+            emptyText="No matching items"
+            isExpanded={!item.isCollapsed}
+            metaInsidePressable={item.kind === 'property'}
+            onLongPress={
+              item.kind === 'saved'
+                ? () => openPresetSearchKeywordPrompt(item.preset)
+                : undefined
+            }
+            onPress={() => toggleSearchPresetCollapsed(item.preset.id)}
             onTouchStart={markTodoListContentTouchStart}
-          >
-            <View
-              collapsable={false}
-              style={[
-                styles.todoSectionCardShadow,
-                hasExpandedContent && styles.todoSectionCardShadowExpanded,
-              ]}
-            >
-              <View
-                style={[
-                  styles.todoSectionCard,
-                  hasExpandedContent && styles.todoSectionCardExpanded,
-                  styles.todoSectionHeader,
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityHint={
-                    item.kind === 'saved'
-                      ? 'Tap to expand or collapse. Press and hold to edit hidden search keywords.'
-                      : 'Tap to expand or collapse.'
-                  }
-                  accessibilityLabel={`${
-                    item.kind === 'property' ? 'Property' : 'Preset'
-                  } ${item.preset.label}, ${item.count} items`}
-                  accessibilityState={{ expanded: isExpanded }}
-                  collapsable={false}
-                  onLongPress={
-                    item.kind === 'saved'
-                      ? () => openPresetSearchKeywordPrompt(item.preset)
-                      : undefined
-                  }
-                  onPress={() => toggleSearchPresetCollapsed(item.preset.id)}
-                  style={({ pressed }) => [
-                    styles.todoSectionHeaderPressable,
-                    item.kind === 'property' && styles.searchPropertyHeaderPressable,
-                    pressed && styles.todoGroupHeaderPressed,
-                  ]}
-                >
-                  <View collapsable={false} style={styles.todoSectionHeaderMain}>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.todoSectionTitle,
-                        item.matchesQuery && styles.searchPresetSectionTitleMatched,
-                      ]}
-                    >
-                      {item.preset.label}
-                    </Text>
-                  </View>
-                  {item.kind === 'property' ? (
-                    <View style={styles.todoSectionHeaderMeta}>
-                      <Text style={styles.todoGroupCount}>{item.count}</Text>
-                      <Ionicons
-                        name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                        color={THEME_TEXT_SECONDARY}
-                        size={15}
-                      />
-                    </View>
-                  ) : null}
-                </Pressable>
-                {item.kind === 'saved' ? (
-                  <View style={styles.todoSectionHeaderMeta}>
-                    {item.canCreate
-                      ? renderTodoSectionAddButton(
-                        `Add todo to ${item.preset.label}`,
-                        mergeCreateSectionFilters(item.preset.requiredFilters, item.preset.filters),
-                      )
-                      : null}
-                    <Text style={styles.todoGroupCount}>{item.count}</Text>
-                    <Ionicons
-                      name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                      color={THEME_TEXT_SECONDARY}
-                      size={15}
-                    />
-                  </View>
-                ) : null}
-              </View>
-              {isExpanded && item.count === 0 ? (
-                <View
-                  style={[
-                    styles.todoSectionGroupedShell,
-                    styles.todoSectionGroupedShellLast,
-                    styles.searchPresetSectionEmpty,
-                  ]}
-                >
-                  <Text style={styles.searchPresetSectionEmptyText}>
-                    No matching items
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          </View>
+            title={item.preset.label}
+            titleMatched={item.matchesQuery}
+            trailing={
+              item.kind === 'saved' && item.canCreate
+                ? renderTodoSectionAddButton(
+                  `Add todo to ${item.preset.label}`,
+                  () => mergeCreateSectionFilters(item.preset.requiredFilters, item.preset.filters),
+                )
+                : null
+            }
+          />
         );
       }
 
@@ -20989,6 +21309,8 @@ function TodoApp() {
           ) ||
           (todoSelectMode && isSelected);
 
+        const priorityRailStyle = getGroupedTodoPriorityRailStyle(todo);
+
         return (
           <View style={styles.todoListItem}>
             {renderVisibleTodoRowGap(item.gapBefore)}
@@ -20999,13 +21321,13 @@ function TodoApp() {
                 item.isLastInPreset && styles.todoSectionGroupedShellLast,
               ]}
             >
-              {getGroupedTodoPriorityRailStyle(todo) ? (
+              {priorityRailStyle ? (
                 <View
                   pointerEvents="none"
                   style={[
                     styles.todoSectionPriorityRail,
                     item.isLastInPreset && styles.todoSectionPriorityRailLast,
-                    getGroupedTodoPriorityRailStyle(todo),
+                    priorityRailStyle,
                   ]}
                 />
               ) : null}
@@ -21031,15 +21353,15 @@ function TodoApp() {
                 isPendingDelete={isPendingDelete}
                 layout="grouped"
                 metaTagVisibility={metaTagVisibility}
-                onDelete={deleteTodo}
-                onCreateFromSettings={openCreateDrawerFromTodoSettings}
+                onDelete={deleteRow}
+                onCreateFromSettings={openRowSettingsCreate}
                 onCreateFromSettingsHoldEnd={hideCreateFromSettingsCue}
                 onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                 onEnterSelectMode={enterTodoSelectMode}
                 onOpenContentLink={showTodoContentLinkOptions}
-                onOpenDetail={openPresetTodoDetail}
+                onOpenDetail={openRowDetail}
                 onOpenMenu={openMenuForTodoAction}
-                onSetDone={setTodoDone}
+                onSetDone={setRowDone}
                 onTouchStart={markTodoRowTouchStart(todo.id)}
                 onToggleSelect={toggleTodoSelection}
                 searchHighlightQuery={itemSearchHighlightQuery}
@@ -21054,84 +21376,35 @@ function TodoApp() {
       }
 
       if (item.type === 'sectionHeader') {
-        const isExpanded = !item.isCollapsed;
-        const hasExpandedContent = isExpanded;
-        const hasExpandedTodos = hasExpandedContent && item.count > 0;
         const canCreateFromSection = canCreateFromSectionHeader(item.id, item.label);
         const shouldHideSectionAddButton =
           !canCreateFromSection ||
-          (hidePresetTodoSectionAddButton && !item.id.startsWith('group-list-'));
+          (effectiveHideSectionAddButton && !item.id.startsWith('group-list-'));
 
         return (
-          <View
-            collapsable={false}
-            onTouchStart={markTodoListContentTouchStart}
-          >
-            <View
-              collapsable={false}
-              style={[
-                styles.todoSectionCardShadow,
-                hasExpandedContent && styles.todoSectionCardShadowExpanded,
-              ]}
-            >
-              <View
-                style={[
-                  styles.todoSectionCard,
-                  hasExpandedContent && styles.todoSectionCardExpanded,
-                  styles.todoSectionHeader,
-                ]}
-              >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: isExpanded }}
-                  accessibilityLabel={`${item.label}, ${item.count} items`}
-                  collapsable={false}
-                  onPress={() => toggleTodoGroupCollapsed(item.id)}
-                  style={({ pressed }) => [
-                    styles.todoSectionHeaderPressable,
-                    pressed && styles.todoGroupHeaderPressed,
-                  ]}
-                >
-                  <View style={styles.todoSectionHeaderMain}>
-                    <Text numberOfLines={1} style={styles.todoSectionTitle}>
-                      {item.label}
-                    </Text>
-                  </View>
-                </Pressable>
-                <View style={styles.todoSectionHeaderMeta}>
-                  {shouldHideSectionAddButton
-                    ? null
-                    : renderTodoSectionAddButton(
-                      `Add todo to ${item.label}`,
-                      getCreateFiltersForSectionHeader(
-                        item.id,
-                        item.label,
-                        currentCreateSectionFilters,
-                      ),
-                    )}
-                  <Text style={styles.todoGroupCount}>{item.count}</Text>
-                  <Ionicons
-                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                    color={THEME_TEXT_SECONDARY}
-                    size={15}
-                  />
-                </View>
-              </View>
-              {isExpanded && item.count === 0 ? (
-                <View
-                  style={[
-                    styles.todoSectionGroupedShell,
-                    styles.todoSectionGroupedShellLast,
-                    styles.searchPresetSectionEmpty,
-                    styles.todoSectionEmptyGroupedShell,
-                  ]}
-                >
-                  <Text style={styles.searchPresetSectionEmptyText}>
-                    No items
-                  </Text>
-                </View>
-              ) : null}
-            </View>
+          <View>
+            {renderVisibleTodoRowGap(item.gapBefore, true)}
+            <SectionHeaderCard
+              accessibilityLabel={`${item.label}, ${item.count} items`}
+              count={item.count}
+              emptyText="No items"
+              isExpanded={!item.isCollapsed}
+              onPress={() => toggleTodoGroupCollapsed(item.id)}
+              onTouchStart={markTodoSectionHeaderTouchStart}
+              title={item.label}
+              trailing={
+                shouldHideSectionAddButton
+                  ? null
+                  : renderTodoSectionAddButton(
+                    `Add todo to ${item.label}`,
+                    () => getCreateFiltersForSectionHeader(
+                      item.id,
+                      item.label,
+                      currentCreateSectionFiltersRef.current,
+                    ),
+                  )
+              }
+            />
           </View>
         );
       }
@@ -21139,7 +21412,6 @@ function TodoApp() {
       if (item.type === 'groupedTodoBatch') {
         return (
           <View style={styles.todoListItem}>
-            {renderVisibleTodoRowGap(item.gapBefore)}
             {item.todos.map((todo, batchIndex) => {
               const sectionIndex = item.sectionStartIndex + batchIndex;
               const isFirstInSection = sectionIndex === 0;
@@ -21166,6 +21438,8 @@ function TodoApp() {
                 ) ||
                 (todoSelectMode && isSelected);
 
+              const priorityRailStyle = getGroupedTodoPriorityRailStyle(todo);
+
               return (
                 <View
                   key={todo.id}
@@ -21175,13 +21449,13 @@ function TodoApp() {
                     isLastInSection && styles.todoSectionGroupedShellLast,
                   ]}
                 >
-                  {getGroupedTodoPriorityRailStyle(todo) ? (
+                  {priorityRailStyle ? (
                     <View
                       pointerEvents="none"
                       style={[
                         styles.todoSectionPriorityRail,
                         isLastInSection && styles.todoSectionPriorityRailLast,
-                        getGroupedTodoPriorityRailStyle(todo),
+                        priorityRailStyle,
                       ]}
                     />
                   ) : null}
@@ -21206,16 +21480,16 @@ function TodoApp() {
                     isCompletionFeedback={isRepeatingCompletionFeedbackTodo}
                     isPendingDelete={isPendingDelete}
                     layout="grouped"
-                    metaTagVisibility={metaTagVisibility}
-                    onDelete={deleteTodo}
-                    onCreateFromSettings={openCreateDrawerFromTodoSettings}
+                    metaTagVisibility={effectiveVisibility}
+                    onDelete={deleteRow}
+                    onCreateFromSettings={openRowSettingsCreate}
                     onCreateFromSettingsHoldEnd={hideCreateFromSettingsCue}
                     onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
                     onEnterSelectMode={enterTodoSelectMode}
                     onOpenContentLink={showTodoContentLinkOptions}
-                    onOpenDetail={openPresetTodoDetail}
+                    onOpenDetail={openRowDetail}
                     onOpenMenu={openMenuForTodoAction}
-                    onSetDone={setTodoDone}
+                    onSetDone={setRowDone}
                     onTouchStart={markTodoRowTouchStart(todo.id)}
                     onToggleSelect={toggleTodoSelection}
                     searchHighlightQuery={itemSearchHighlightQuery}
@@ -21265,16 +21539,16 @@ function TodoApp() {
             isRecentlyEdited={isRecentlyEditedTodo}
             isCompletionFeedback={isRepeatingCompletionFeedbackTodo}
             isPendingDelete={isPendingDelete}
-            metaTagVisibility={metaTagVisibility}
-            onDelete={deleteTodo}
-            onCreateFromSettings={openCreateDrawerFromTodoSettings}
+            metaTagVisibility={effectiveVisibility}
+            onDelete={deleteRow}
+            onCreateFromSettings={openRowSettingsCreate}
             onCreateFromSettingsHoldEnd={hideCreateFromSettingsCue}
             onCreateFromSettingsHoldStart={showCreateFromSettingsCue}
             onEnterSelectMode={enterTodoSelectMode}
             onOpenContentLink={showTodoContentLinkOptions}
-            onOpenDetail={openPresetTodoDetail}
+            onOpenDetail={openRowDetail}
             onOpenMenu={openMenuForTodoAction}
-            onSetDone={setTodoDone}
+            onSetDone={setRowDone}
             onTouchStart={markTodoRowTouchStart(item.todo.id)}
             onToggleSelect={toggleTodoSelection}
             searchHighlightQuery={itemSearchHighlightQuery}
@@ -21288,27 +21562,23 @@ function TodoApp() {
     [
       activeTodoMenuId,
       activeTodoMenuHighlightId,
-      currentCreateSectionFilters,
       dateStatusKey,
       dateLabelDisplayMode,
-      deleteTodo,
+      deleteRow,
       deferredFilterColors,
       enterTodoSelectMode,
       getGroupedTodoPriorityRailStyle,
       hideCreateFromSettingsCue,
-      hidePresetTodoSectionAddButton,
-      metaTagVisibility,
       markTodoListContentTouchStart,
+      markTodoSectionHeaderTouchStart,
       markTodoRowTouchStart,
       newlyCreatedTodoHighlightId,
       openPresetSearchKeywordPrompt,
       openSettingsListKeywordPrompt,
       toggleSearchListCollapsed,
       toggleSearchPresetCollapsed,
-      openCreateDrawerFromTodoSettings,
-      openCreateDrawerWithFilters,
-      openTodoDetailModal,
-      openPresetTodoDetail,
+      openRowSettingsCreate,
+      openRowDetail,
       renderTodoSectionAddButton,
       openMenuForTodoAction,
       pendingDeleteIds,
@@ -21316,9 +21586,8 @@ function TodoApp() {
       recentlyEditedTodoIds,
       repeatingTodoCompletionFeedbackIds,
       renderVisibleTodoRowGap,
-      selectedFilters,
       selectedTodoIds,
-      setTodoDone,
+      setRowDone,
       itemSearchHighlightQuery,
       showOverdueMetaTags,
       showCreateFromSettingsCue,
@@ -21326,9 +21595,30 @@ function TodoApp() {
       toggleTodoGroupCollapsed,
       toggleTodoSelection,
       todoSelectMode,
-      windowWidth,
     ],
   );
+
+  // Renderers are cached by their inputs so the visible page and the hidden
+  // pre-warmed pages share the same function identity. When a hidden page
+  // becomes visible on swipe, its cells then don't all re-render.
+  const todoItemRendererCacheRef = useRef<{
+    byKey: Map<string, ListRenderItem<AppTodoListRow>>;
+    factory: typeof createTodoItemRenderer | null;
+  }>({ byKey: new Map(), factory: null });
+  if (todoItemRendererCacheRef.current.factory !== createTodoItemRenderer) {
+    todoItemRendererCacheRef.current = { byKey: new Map(), factory: createTodoItemRenderer };
+  }
+  const getTodoItemRenderer = (visibility: MetaTagVisibility, hideSectionAddButton: boolean) => {
+    const key = `${Number(visibility.createdAt)}${Number(visibility.date)}${Number(visibility.list)}${Number(visibility.priority)}${Number(visibility.tags)}:${Number(hideSectionAddButton)}`;
+    let renderer = todoItemRendererCacheRef.current.byKey.get(key);
+    if (!renderer) {
+      const renderRow = createTodoItemRenderer(visibility, hideSectionAddButton);
+      renderer = ({ item }) => <TodoListCell item={item} renderRow={renderRow} />;
+      todoItemRendererCacheRef.current.byKey.set(key, renderer);
+    }
+    return renderer;
+  };
+  const renderTodoItem = getTodoItemRenderer(metaTagVisibility, hidePresetTodoSectionAddButton);
 
   const activeRoutineTodos = useMemo(() => (
     todos
@@ -21902,6 +22192,567 @@ function TodoApp() {
     </View>
   ) : null;
 
+  const todoScrollMemoryOnScrollRef = useRef(todoScrollMemory.onScroll);
+  todoScrollMemoryOnScrollRef.current = todoScrollMemory.onScroll;
+  const handleCombinedTodoListScroll = useCallback((
+    event: NativeSyntheticEvent<NativeScrollEvent>,
+  ) => {
+    handleListScroll(event);
+    todoScrollMemoryOnScrollRef.current(event);
+  }, [handleListScroll]);
+
+  const todoListHasEmptyContent = !showSearchPresetSections && sortedTodos.length === 0;
+  const todoListContentContainerStyle = useMemo(
+    () => [
+      styles.listContent,
+      hasTodoEditTargets &&
+        listMenuOpen && {
+          paddingBottom: listMenuHeight + LIST_MENU_BOTTOM_OFFSET + 104,
+        },
+      todoListHasEmptyContent && styles.emptyListContent,
+    ],
+    [hasTodoEditTargets, listMenuHeight, listMenuOpen, todoListHasEmptyContent],
+  );
+
+  const todoListEmptyComponent = useMemo(() => (
+    showSearchPresetSections &&
+      searchPresetItems.length === 0 &&
+      searchListMenuItems.length === 0 ? (
+      <View style={styles.searchFiltersEmpty}>
+        <Text style={styles.searchFiltersEmptyTitle}>
+          {searchPresetQuery ? 'No matching lists' : 'No saved lists'}
+        </Text>
+        <Text style={styles.searchFiltersEmptyText}>
+          {searchPresetQuery
+            ? 'Try another list name or search keyword.'
+            : 'Save lists from the filter menu to search them here.'}
+        </Text>
+      </View>
+    ) : (
+      <View style={styles.emptyState}>
+        <Text style={styles.emptyIcon}>
+          {hasItemSearchCriteria ? '⌕' : '✎'}
+        </Text>
+        <Text style={styles.emptyTitle}>
+          {hasItemSearchCriteria
+            ? 'No matching items'
+            : navTab === 'search' && searchMode === 'item'
+              ? 'Search items'
+              : hideDoneTodos
+                ? 'No active items'
+                : 'No items yet'}
+        </Text>
+        <Text style={styles.emptyText}>
+          {hasItemSearchCriteria
+            ? query.trim()
+              ? 'Try different text or quick filters.'
+              : 'Remove or change a quick filter.'
+            : navTab === 'search' && searchMode === 'item'
+              ? 'Type to search items.'
+              : hideDoneTodos
+                ? 'Done items are hidden.'
+                : todoListGroupMode !== 'none' || showSearchPresetSections
+                  ? 'Tap + on a section to add a todo.'
+                  : 'Tap + in the bar below to add a todo.'}
+        </Text>
+      </View>
+    )
+  ), [
+    hasItemSearchCriteria,
+    hideDoneTodos,
+    navTab,
+    query,
+    searchListMenuItems.length,
+    searchMode,
+    searchPresetItems.length,
+    searchPresetQuery,
+    showSearchPresetSections,
+    todoListGroupMode,
+  ]);
+
+  const todoListFooterComponent = useMemo(() => (
+    todoListOneHandedOffset > 0 ? (
+      canFocusNavbarPresetsFromSectionGap ? (
+        <Pressable
+          accessibilityHint="Toggles swipe navigation between navbar presets"
+          accessibilityLabel="Toggle navbar preset focus"
+          accessibilityRole="button"
+          onPress={focusNavbarPresetsFromSectionGap}
+          onPressIn={() => {
+            todoSectionGapTouchRef.current = true;
+          }}
+          style={{ height: todoListOneHandedOffset }}
+        />
+      ) : (
+        <View
+          pointerEvents="none"
+          style={{ height: todoListOneHandedOffset }}
+        />
+      )
+    ) : null
+  ), [
+    canFocusNavbarPresetsFromSectionGap,
+    focusNavbarPresetsFromSectionGap,
+    todoListOneHandedOffset,
+  ]);
+
+  const todoListHeaderComponent = useMemo(() => (
+    <View>
+      {todoListOneHandedOffset > 0 ? (
+        quickPresetHeaderSwipeEnabled && !quickPresetScreenSwipeEnabled ? (
+          <PanGestureHandler
+            activeOffsetX={QUICK_PRESET_HEADER_SWIPE_ACTIVE_OFFSET_X}
+            failOffsetY={QUICK_PRESET_HEADER_SWIPE_FAIL_OFFSET_Y}
+            onGestureEvent={handleQuickPresetHeaderSwipeGesture}
+            onHandlerStateChange={handleQuickPresetHeaderSwipeStateChange}
+          >
+            <View
+              collapsable={false}
+              style={[
+                styles.quickPresetHeaderSwipeZone,
+                { height: todoListOneHandedOffset },
+              ]}
+            >
+              <Pressable
+                accessibilityHint="Toggles swipe navigation between navbar presets"
+                accessibilityLabel="Toggle navbar preset focus"
+                accessibilityRole="button"
+                onPress={focusNavbarPresetsFromSectionGap}
+                onPressIn={() => {
+                  todoSectionGapTouchRef.current = true;
+                }}
+                style={StyleSheet.absoluteFill}
+              />
+            </View>
+          </PanGestureHandler>
+        ) : canFocusNavbarPresetsFromSectionGap ? (
+          <View
+            style={[
+              styles.quickPresetHeaderSwipeZone,
+              { height: todoListOneHandedOffset },
+            ]}
+          >
+            <Pressable
+              accessibilityHint="Toggles swipe navigation between navbar presets"
+              accessibilityLabel="Toggle navbar preset focus"
+              accessibilityRole="button"
+              onPress={focusNavbarPresetsFromSectionGap}
+              onPressIn={() => {
+                todoSectionGapTouchRef.current = true;
+              }}
+              style={StyleSheet.absoluteFill}
+            />
+          </View>
+        ) : (
+          <View
+            style={[
+              styles.quickPresetHeaderSwipeZone,
+              { height: todoListOneHandedOffset },
+            ]}
+          >
+            <View pointerEvents="none" style={StyleSheet.absoluteFill} />
+          </View>
+        )
+      ) : null}
+      {activePresetHeaderPreview}
+      <View
+        onTouchStart={markTodoListContentTouchStart}
+        style={[
+          styles.headerSearchRow,
+          selectedSearchCommandItems.length > 0 &&
+            styles.headerSearchRowFiltered,
+        ]}
+      >
+        {selectedSearchCommandItems.length > 0 ? (
+          <ScrollView
+            alwaysBounceHorizontal={false}
+            bounces={false}
+            contentContainerStyle={styles.searchQuickFilterChipList}
+            horizontal
+            keyboardShouldPersistTaps="always"
+            showsHorizontalScrollIndicator={false}
+            style={styles.searchQuickFilterChipScroll}
+          >
+            {selectedSearchCommandItems.map((command) => (
+              <Pressable
+                accessibilityHint="Removes this quick Search filter"
+                accessibilityLabel={`Remove ${command.label} filter`}
+                accessibilityRole="button"
+                key={command.id}
+                onPress={() => applySearchCommand(command)}
+                style={({ pressed }) => [
+                  styles.searchQuickFilterChip,
+                  pressed && styles.searchQuickFilterChipPressed,
+                ]}
+              >
+                <Text numberOfLines={1} style={styles.searchQuickFilterChipText}>
+                  {command.label}
+                </Text>
+                <Ionicons color={NAV_ACCENT} name="close" size={12} />
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : null}
+        <View style={styles.searchBox}>
+          <Ionicons
+            color={THEME_TEXT_SECONDARY}
+            name="search"
+            size={18}
+            style={styles.navSearchIcon}
+          />
+          <TextInput
+            ref={searchInputRef}
+            accessibilityHint="Double tap to clear text, or expand or collapse all results when List Search is empty."
+            autoCapitalize="sentences"
+            autoCorrect
+            clearButtonMode="while-editing"
+            multiline={false}
+            onChangeText={handleSearchQueryChange}
+            onFocus={() => {
+              if (suppressHeaderSearchFocusRef.current) {
+                suppressHeaderSearchFocusRef.current = false;
+
+                if (suppressHeaderSearchFocusTimerRef.current) {
+                  clearTimeout(suppressHeaderSearchFocusTimerRef.current);
+                  suppressHeaderSearchFocusTimerRef.current = null;
+                }
+
+                requestAnimationFrame(() => {
+                  searchInputRef.current?.blur();
+                  Keyboard.dismiss();
+                });
+                return;
+              }
+
+              rememberSearchReturnScrollOffset();
+              clearNotificationTodoReveal();
+              setNavTab('search');
+              scrollFocusedSearchIntoView();
+            }}
+            onPressIn={handleSearchInputPressIn}
+            onSelectionChange={(event) => {
+              searchInputSelectionRef.current = event.nativeEvent.selection;
+            }}
+            placeholder="Search"
+            placeholderTextColor={THEME_TEXT_SECONDARY}
+            returnKeyType="search"
+            selectionColor={NAV_ACCENT}
+            style={styles.searchInput}
+            textAlignVertical="center"
+            value={query}
+          />
+          {navTab === 'search' ? (
+            <View style={styles.searchModeToggle}>
+              <Pressable
+                accessibilityLabel="Preset and property search"
+                accessibilityRole="button"
+                accessibilityState={{ selected: searchMode === 'preset' }}
+                onPress={() => handleSearchModeChange('preset')}
+                style={({ pressed }) => [
+                  styles.searchModeToggleButton,
+                  searchMode === 'preset' && styles.searchModeToggleButtonActive,
+                  pressed && styles.searchModeToggleButtonPressed,
+                ]}
+              >
+                <Ionicons
+                  color={
+                    searchMode === 'preset'
+                      ? NAV_ACCENT
+                      : THEME_TEXT_SECONDARY
+                  }
+                  name="layers-outline"
+                  size={15}
+                />
+              </Pressable>
+              <Pressable
+                accessibilityLabel="Item search"
+                accessibilityRole="button"
+                accessibilityState={{ selected: searchMode === 'item' }}
+                onPress={() => handleSearchModeChange('item')}
+                style={({ pressed }) => [
+                  styles.searchModeToggleButton,
+                  searchMode === 'item' && styles.searchModeToggleButtonActive,
+                  pressed && styles.searchModeToggleButtonPressed,
+                ]}
+              >
+                <Ionicons
+                  color={
+                    searchMode === 'item'
+                      ? NAV_ACCENT
+                      : THEME_TEXT_SECONDARY
+                  }
+                  name="document-text-outline"
+                  size={15}
+                />
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </View>
+  ), [
+    activePresetHeaderPreview,
+    applySearchCommand,
+    canFocusNavbarPresetsFromSectionGap,
+    clearNotificationTodoReveal,
+    focusNavbarPresetsFromSectionGap,
+    handleQuickPresetHeaderSwipeGesture,
+    handleQuickPresetHeaderSwipeStateChange,
+    handleSearchInputPressIn,
+    handleSearchModeChange,
+    handleSearchQueryChange,
+    markTodoListContentTouchStart,
+    navTab,
+    query,
+    quickPresetHeaderSwipeEnabled,
+    quickPresetScreenSwipeEnabled,
+    rememberSearchReturnScrollOffset,
+    scrollFocusedSearchIntoView,
+    searchMode,
+    selectedSearchCommandItems,
+    todoListOneHandedOffset,
+  ]);
+
+  const syncDeckActiveOffset = useCallback((offset: number) => {
+    scrollOffsetY.current = offset;
+    actualScrollOffsetY.current = offset;
+  }, []);
+
+  const [warmedDeckPresetIds, setWarmedDeckPresetIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (!startupDataReady) {
+      return undefined;
+    }
+
+    const validNavPresets = quickPresetNavItems
+      .map((item) => item.preset)
+      .filter((preset): preset is MenuPreset => preset !== null);
+    const validIds = new Set(validNavPresets.map((preset) => preset.id));
+
+    const neighborIds: string[] = [];
+    if (activeDeckPresetId) {
+      neighborIds.push(activeDeckPresetId);
+    }
+    if (currentQuickPresetSwipeItemIndex >= 0) {
+      const left = quickPresetNavItems[currentQuickPresetSwipeItemIndex - 1]?.preset;
+      const right = quickPresetNavItems[currentQuickPresetSwipeItemIndex + 1]?.preset;
+      if (left) neighborIds.push(left.id);
+      if (right) neighborIds.push(right.id);
+    }
+
+    const neighborTimer = setTimeout(() => {
+      setWarmedDeckPresetIds((current) => {
+        const filtered = current.filter((id) => validIds.has(id));
+        const merged = [...filtered];
+        for (const id of neighborIds) {
+          if (!merged.includes(id)) {
+            merged.push(id);
+          }
+        }
+        return merged.length === current.length &&
+          merged.every((id, idx) => id === current[idx])
+          ? current
+          : merged;
+      });
+    }, 40);
+
+    const restTimer = setTimeout(() => {
+      setWarmedDeckPresetIds((current) => {
+        const next = validNavPresets.map((preset) => preset.id);
+        return next.length === current.length &&
+          next.every((id, idx) => id === current[idx])
+          ? current
+          : next;
+      });
+    }, 150);
+
+    return () => {
+      clearTimeout(neighborTimer);
+      clearTimeout(restTimer);
+    };
+  }, [
+    activeDeckPresetId,
+    currentQuickPresetSwipeItemIndex,
+    quickPresetNavItems,
+    startupDataReady,
+  ]);
+
+  // Hidden (pre-warmed) preset pages only rebuild when their underlying data
+  // changes. Expanding/collapsing a section is deliberately NOT a trigger: the
+  // visible page always renders live rows, so rebuilding every hidden preset on
+  // each tap only made expand/collapse slow.
+  const deckBaseDepsRef = useRef<{
+    dateLabelDisplayMode: DateLabelDisplayMode;
+    dateStatusKey: string;
+    hideDoneTodos: boolean;
+    listMenuTree: ListMenuNode[];
+    todos: Todo[];
+    viewportHeight: number;
+    version: number;
+  } | null>(null);
+  const deckViewportHeight = todoListFrameHeight || windowHeight;
+  if (
+    !deckBaseDepsRef.current ||
+    deckBaseDepsRef.current.todos !== todos ||
+    deckBaseDepsRef.current.listMenuTree !== listMenuTree ||
+    deckBaseDepsRef.current.hideDoneTodos !== hideDoneTodos ||
+    deckBaseDepsRef.current.dateLabelDisplayMode !== dateLabelDisplayMode ||
+    deckBaseDepsRef.current.dateStatusKey !== dateStatusKey ||
+    Math.abs(deckBaseDepsRef.current.viewportHeight - deckViewportHeight) >= 1
+  ) {
+    deckBaseDepsRef.current = {
+      dateLabelDisplayMode,
+      dateStatusKey,
+      hideDoneTodos,
+      listMenuTree,
+      todos,
+      viewportHeight: deckViewportHeight,
+      version: (deckBaseDepsRef.current?.version ?? 0) + 1,
+    };
+  }
+  const currentDeckDataVersion = deckBaseDepsRef.current.version;
+
+  type InactiveDeckPageCacheEntry = {
+    contentContainerStyle: StyleProp<ViewStyle>;
+    rows: TodoListRow[];
+    emptyComponent: React.ReactElement;
+    footerComponent: React.ReactElement | null;
+    headerComponent: React.ReactElement;
+    preset: MenuPreset;
+    restingOffset: number;
+    version: number;
+  };
+  const inactiveDeckPageCacheRef = useRef(new Map<string, InactiveDeckPageCacheEntry>());
+  const getInactiveDeckRenderer = (visibility: MetaTagVisibility) => (
+    getTodoItemRenderer(visibility, true)
+  );
+
+  const getInactiveDeckPageProps = (preset: MenuPreset): InactiveDeckPageCacheEntry => {
+    const cached = inactiveDeckPageCacheRef.current.get(preset.id);
+    if (cached && cached.version === currentDeckDataVersion && cached.preset === preset) {
+      return cached;
+    }
+
+    const nextFilters = removeMeaninglessPresetSelfListFilter(
+      preset,
+      cloneTodoFilters(preset.filters),
+    );
+    const nextRequiredFilters = pruneTodoFilters(preset.requiredFilters, nextFilters);
+    const display = resolveListDisplaySettings(
+      listMenuTree,
+      nextFilters.list,
+      preset.todoSortMode,
+      preset.todoGroupMode,
+    );
+    const groupMode = preset.todoGroupMode;
+    const sortMode = preset.todoSortMode;
+    const hideDone = hideDoneTodos && groupMode !== 'status';
+    const orderedTree = preset.listOrderMode === 'alphabetical'
+      ? sortListMenuTree(listMenuTree)
+      : listMenuTree;
+    const orderedLabels = collectListNodeLabels(orderedTree);
+    const useSubsection = display.isSubsectionView && groupMode === 'none';
+    let seedLabels = EMPTY_LIST_GROUP_LABELS;
+    if (groupMode === 'list') {
+      const knownKeys = new Set(orderedLabels.map((label) => label.toLocaleLowerCase()));
+      const scoped = isListScopedPreset(preset) && preset.filters.list.length > 0
+        ? preset.filters.list
+        : nextFilters.list;
+      const knownScoped = scoped.filter((label) => knownKeys.has(label.toLocaleLowerCase()));
+      seedLabels = knownScoped.length > 0 ? knownScoped : orderedLabels;
+    }
+    const view = getCachedTodoListView(
+      nextFilters, nextRequiredFilters, preset.avoidedFilters,
+      { groupMode, sortMode, orderedLabels, selectedListScope: nextFilters.list, useSubsection, seedLabels },
+    );
+    const rows = view.getRows();
+    const calculatedOffset = Math.max(
+      LIST_MENU_ROW_HEIGHT,
+      Math.round(
+        (deckViewportHeight * TODO_LIST_ONE_HANDED_SCROLL_RATIO) /
+          LIST_MENU_ROW_HEIGHT,
+      ) * LIST_MENU_ROW_HEIGHT,
+    );
+    const oneHandedOffset = rows.length === 0
+      ? calculatedOffset
+      : groupMode !== 'none'
+        ? Math.max(LIST_MENU_ROW_HEIGHT, calculatedOffset - LIST_MENU_ROW_HEIGHT)
+        : calculatedOffset;
+    const restingOffset = oneHandedOffset + HEADER_SEARCH_ROW_HEIGHT;
+
+    const headerComponent = (
+      <View>
+        {oneHandedOffset > 0 ? (
+          <View
+            style={[
+              styles.quickPresetHeaderSwipeZone,
+              { height: oneHandedOffset },
+            ]}
+          />
+        ) : null}
+        <View style={styles.headerSearchRow}>
+          <View style={styles.searchBox}>
+            <Ionicons
+              color={THEME_TEXT_SECONDARY}
+              name="search"
+              size={18}
+              style={styles.navSearchIcon}
+            />
+            <Text numberOfLines={1} style={[styles.searchInput, { color: THEME_TEXT_SECONDARY }]}>
+              Search
+            </Text>
+          </View>
+        </View>
+      </View>
+    );
+    const footerComponent = oneHandedOffset > 0 ? (
+      <View pointerEvents="none" style={{ height: oneHandedOffset }} />
+    ) : null;
+    const emptyComponent = (
+      <View style={styles.emptyState}>
+        <Text style={styles.emptyIcon}>✎</Text>
+        <Text style={styles.emptyTitle}>
+          {hideDoneTodos ? 'No active items' : 'No items yet'}
+        </Text>
+        <Text style={styles.emptyText}>
+          {hideDoneTodos
+            ? 'Done items are hidden.'
+            : groupMode !== 'none'
+              ? 'Tap + on a section to add a todo.'
+              : 'Tap + in the bar below to add a todo.'}
+        </Text>
+      </View>
+    );
+    const contentContainerStyle: StyleProp<ViewStyle> = [
+      styles.listContent,
+      view.sorted.length === 0 && styles.emptyListContent,
+    ];
+
+    const entry: InactiveDeckPageCacheEntry = {
+      contentContainerStyle,
+      rows,
+      emptyComponent,
+      footerComponent,
+      headerComponent,
+      preset,
+      restingOffset,
+      version: currentDeckDataVersion,
+    };
+    inactiveDeckPageCacheRef.current.set(preset.id, entry);
+    return entry;
+  };
+
+  const mountedDeckNavItems = useMemo(
+    () => quickPresetNavItems.filter(
+      (item): item is QuickPresetNavItem & { preset: MenuPreset } => (
+        item.preset !== null &&
+        (item.preset.id === activeDeckPresetId || warmedDeckPresetIds.includes(item.preset.id))
+      ),
+    ),
+    [activeDeckPresetId, quickPresetNavItems, warmedDeckPresetIds],
+  );
+
   // Remove every content surface, including native modals, while retaining app state.
   if (!appLockState.ready || appLockState.locked) {
     return <BiometricLockScreen />;
@@ -22320,297 +23171,80 @@ function TodoApp() {
                 onLayout={handleTodoListFrameLayout}
                 style={styles.todoListFrame}
               >
-              <FlashList
-                onLayout={todoScrollMemory.onLayout}
-                onContentSizeChange={todoScrollMemory.onContentSizeChange}
-                onScrollBeginDrag={todoScrollMemory.onScrollBeginDrag}
-                ref={todoListRef}
-                alwaysBounceVertical={false}
-                bounces={false}
-                contentContainerStyle={[
-                  styles.listContent,
-                  hasTodoEditTargets &&
-                    listMenuOpen && {
-                      paddingBottom: listMenuHeight + LIST_MENU_BOTTOM_OFFSET + 104,
-                    },
-                  !showSearchPresetSections &&
-                    sortedTodos.length === 0 &&
-                    styles.emptyListContent,
-                ]}
-                data={appTodoListData}
-                drawDistance={TODO_LIST_DRAW_DISTANCE}
-                extraData={todoListExtraData}
-                getItemType={getAppTodoListItemType}
-                keyboardDismissMode="on-drag"
-                keyboardShouldPersistTaps="handled"
-                keyExtractor={getAppTodoListItemKey}
-                maintainVisibleContentPosition={TODO_LIST_MAINTAIN_VISIBLE_CONTENT_POSITION}
-                ListEmptyComponent={
-                  showSearchPresetSections &&
-                    searchPresetItems.length === 0 &&
-                    searchListMenuItems.length === 0 ? (
-                    <View style={styles.searchFiltersEmpty}>
-                      <Text style={styles.searchFiltersEmptyTitle}>
-                        {searchPresetQuery ? 'No matching lists' : 'No saved lists'}
-                      </Text>
-                      <Text style={styles.searchFiltersEmptyText}>
-                        {searchPresetQuery
-                          ? 'Try another list name or search keyword.'
-                          : 'Save lists from the filter menu to search them here.'}
-                      </Text>
-                    </View>
-                  ) : (
-                    <View style={styles.emptyState}>
-                      <Text style={styles.emptyIcon}>
-                        {hasItemSearchCriteria ? '⌕' : '✎'}
-                      </Text>
-                      <Text style={styles.emptyTitle}>
-                        {hasItemSearchCriteria
-                          ? 'No matching items'
-                          : navTab === 'search' && searchMode === 'item'
-                            ? 'Search items'
-                            : hideDoneTodos
-                              ? 'No active items'
-                              : 'No items yet'}
-                      </Text>
-                      <Text style={styles.emptyText}>
-                        {hasItemSearchCriteria
-                          ? query.trim()
-                            ? 'Try different text or quick filters.'
-                            : 'Remove or change a quick filter.'
-                          : navTab === 'search' && searchMode === 'item'
-                            ? 'Type to search items.'
-                            : hideDoneTodos
-                              ? 'Done items are hidden.'
-                              : todoListGroupMode !== 'none' || showSearchPresetSections
-                                ? 'Tap + on a section to add a todo.'
-                                : 'Tap + in the bar below to add a todo.'}
-                      </Text>
-                    </View>
-                  )
-                }
-                ListFooterComponent={
-                  todoListOneHandedOffset > 0 ? (
-                    canFocusNavbarPresetsFromSectionGap ? (
-                      <Pressable
-                        accessibilityHint="Toggles swipe navigation between navbar presets"
-                        accessibilityLabel="Toggle navbar preset focus"
-                        accessibilityRole="button"
-                        onPress={focusNavbarPresetsFromSectionGap}
-                        onPressIn={() => {
-                          todoSectionGapTouchRef.current = true;
-                        }}
-                        style={{ height: todoListOneHandedOffset }}
-                      />
-                    ) : (
-                      <View
-                        pointerEvents="none"
-                        style={{ height: todoListOneHandedOffset }}
-                      />
-                    )
-                  ) : null
-                }
-                ListHeaderComponent={
-                  <View>
-                    {todoListOneHandedOffset > 0 ? (
-                      quickPresetHeaderSwipeEnabled && !quickPresetScreenSwipeEnabled ? (
-                        <PanGestureHandler
-                          activeOffsetX={QUICK_PRESET_HEADER_SWIPE_ACTIVE_OFFSET_X}
-                          failOffsetY={QUICK_PRESET_HEADER_SWIPE_FAIL_OFFSET_Y}
-                          onHandlerStateChange={handleQuickPresetHeaderSwipeStateChange}
-                        >
-                          <View
-                            collapsable={false}
-                            style={[
-                              styles.quickPresetHeaderSwipeZone,
-                              { height: todoListOneHandedOffset },
-                            ]}
-                          >
-                            <Pressable
-                              accessibilityHint="Toggles swipe navigation between navbar presets"
-                              accessibilityLabel="Toggle navbar preset focus"
-                              accessibilityRole="button"
-                              onPress={focusNavbarPresetsFromSectionGap}
-                              onPressIn={() => {
-                                todoSectionGapTouchRef.current = true;
-                              }}
-                              style={StyleSheet.absoluteFill}
-                            />
-                          </View>
-                        </PanGestureHandler>
-                      ) : canFocusNavbarPresetsFromSectionGap ? (
-                        <View
-                          style={[
-                            styles.quickPresetHeaderSwipeZone,
-                            { height: todoListOneHandedOffset },
-                          ]}
-                        >
-                          <Pressable
-                            accessibilityHint="Toggles swipe navigation between navbar presets"
-                            accessibilityLabel="Toggle navbar preset focus"
-                            accessibilityRole="button"
-                            onPress={focusNavbarPresetsFromSectionGap}
-                            onPressIn={() => {
-                              todoSectionGapTouchRef.current = true;
-                            }}
-                            style={StyleSheet.absoluteFill}
-                          />
-                        </View>
-                      ) : (
-                        <View
-                          style={[
-                            styles.quickPresetHeaderSwipeZone,
-                            { height: todoListOneHandedOffset },
-                          ]}
-                        >
-                          <View pointerEvents="none" style={StyleSheet.absoluteFill} />
-                        </View>
-                      )
-                    ) : null}
-                    {activePresetHeaderPreview}
-                    <View
-                      onTouchStart={markTodoListContentTouchStart}
-                      style={[
-                        styles.headerSearchRow,
-                        selectedSearchCommandItems.length > 0 &&
-                          styles.headerSearchRowFiltered,
-                      ]}
-                    >
-                      {selectedSearchCommandItems.length > 0 ? (
-                        <ScrollView
-                          alwaysBounceHorizontal={false}
-                          bounces={false}
-                          contentContainerStyle={styles.searchQuickFilterChipList}
-                          horizontal
-                          keyboardShouldPersistTaps="always"
-                          showsHorizontalScrollIndicator={false}
-                          style={styles.searchQuickFilterChipScroll}
-                        >
-                          {selectedSearchCommandItems.map((command) => (
-                            <Pressable
-                              accessibilityHint="Removes this quick Search filter"
-                              accessibilityLabel={`Remove ${command.label} filter`}
-                              accessibilityRole="button"
-                              key={command.id}
-                              onPress={() => applySearchCommand(command)}
-                              style={({ pressed }) => [
-                                styles.searchQuickFilterChip,
-                                pressed && styles.searchQuickFilterChipPressed,
-                              ]}
-                            >
-                              <Text numberOfLines={1} style={styles.searchQuickFilterChipText}>
-                                {command.label}
-                              </Text>
-                              <Ionicons color={NAV_ACCENT} name="close" size={12} />
-                            </Pressable>
-                          ))}
-                        </ScrollView>
-                      ) : null}
-                      <View style={styles.searchBox}>
-                        <Ionicons
-                          color={THEME_TEXT_SECONDARY}
-                          name="search"
-                          size={18}
-                          style={styles.navSearchIcon}
-                        />
-                        <TextInput
-                          ref={searchInputRef}
-                          accessibilityHint="Double tap to clear text, or expand or collapse all results when List Search is empty."
-                          autoCapitalize="sentences"
-                          autoCorrect
-                          clearButtonMode="while-editing"
-                          multiline={false}
-                          onChangeText={handleSearchQueryChange}
-                          onFocus={() => {
-                            if (suppressHeaderSearchFocusRef.current) {
-                              suppressHeaderSearchFocusRef.current = false;
+              {mountedDeckNavItems.map((slotItem) => {
+                const slotPreset = slotItem.preset;
+                const isSlotActive =
+                  isNavbarDeckActive &&
+                  focusedQuickPresetNavItem?.slotNumber === slotItem.slotNumber;
+                const inactiveProps = isSlotActive ? null : getInactiveDeckPageProps(slotPreset);
+                const slotRenderItem = isSlotActive
+                  ? renderTodoItem
+                  : getInactiveDeckRenderer(slotPreset.metaTagVisibility ?? metaTagVisibility);
 
-                              if (suppressHeaderSearchFocusTimerRef.current) {
-                                clearTimeout(suppressHeaderSearchFocusTimerRef.current);
-                                suppressHeaderSearchFocusTimerRef.current = null;
-                              }
-
-                              requestAnimationFrame(() => {
-                                searchInputRef.current?.blur();
-                                Keyboard.dismiss();
-                              });
-                              return;
-                            }
-
-                            rememberSearchReturnScrollOffset();
-                            clearNotificationTodoReveal();
-                            setNavTab('search');
-                            scrollFocusedSearchIntoView();
-                          }}
-                          onPressIn={handleSearchInputPressIn}
-                          onSelectionChange={(event) => {
-                            searchInputSelectionRef.current = event.nativeEvent.selection;
-                          }}
-                          placeholder="Search"
-                          placeholderTextColor={THEME_TEXT_SECONDARY}
-                          returnKeyType="search"
-                          selectionColor={NAV_ACCENT}
-                          style={styles.searchInput}
-                          textAlignVertical="center"
-                          value={query}
-                        />
-                        {navTab === 'search' ? (
-                          <View style={styles.searchModeToggle}>
-                            <Pressable
-                              accessibilityLabel="Preset and property search"
-                              accessibilityRole="button"
-                              accessibilityState={{ selected: searchMode === 'preset' }}
-                              onPress={() => handleSearchModeChange('preset')}
-                              style={({ pressed }) => [
-                                styles.searchModeToggleButton,
-                                searchMode === 'preset' && styles.searchModeToggleButtonActive,
-                                pressed && styles.searchModeToggleButtonPressed,
-                              ]}
-                            >
-                              <Ionicons
-                                color={
-                                  searchMode === 'preset'
-                                    ? NAV_ACCENT
-                                    : THEME_TEXT_SECONDARY
-                                }
-                                name="layers-outline"
-                                size={15}
-                              />
-                            </Pressable>
-                            <Pressable
-                              accessibilityLabel="Item search"
-                              accessibilityRole="button"
-                              accessibilityState={{ selected: searchMode === 'item' }}
-                              onPress={() => handleSearchModeChange('item')}
-                              style={({ pressed }) => [
-                                styles.searchModeToggleButton,
-                                searchMode === 'item' && styles.searchModeToggleButtonActive,
-                                pressed && styles.searchModeToggleButtonPressed,
-                              ]}
-                            >
-                              <Ionicons
-                                color={
-                                  searchMode === 'item'
-                                    ? NAV_ACCENT
-                                    : THEME_TEXT_SECONDARY
-                                }
-                                name="document-text-outline"
-                                size={15}
-                              />
-                            </Pressable>
-                          </View>
-                        ) : null}
-                      </View>
-                    </View>
-                  </View>
-                }
-                ListHeaderComponentStyle={styles.todoListHeaderChrome}
-                onScroll={event => { handleListScroll(event); todoScrollMemory.onScroll(event); }}
-                renderItem={renderTodoItem}
-                scrollEventThrottle={16}
-                showsVerticalScrollIndicator={false}
-                style={styles.todoListForeground}
-              />
+                return (
+                  <PresetDeckPage
+                    key={`deck:${slotItem.slotNumber}:${slotPreset.id}`}
+                    activeListRef={todoListRef}
+                    activeScrollRestoreRef={activeDeckScrollRestoreRef}
+                    contentContainerStyle={
+                      isSlotActive ? todoListContentContainerStyle : inactiveProps!.contentContainerStyle
+                    }
+                    todoRows={isSlotActive ? todoListRows : inactiveProps!.rows}
+                    expansion={sectionExpansion}
+                    emptyComponent={isSlotActive ? todoListEmptyComponent : inactiveProps!.emptyComponent}
+                    extraData={todoListExtraData}
+                    footerComponent={
+                      isSlotActive ? todoListFooterComponent : inactiveProps!.footerComponent
+                    }
+                    headerComponent={
+                      isSlotActive ? todoListHeaderComponent : inactiveProps!.headerComponent
+                    }
+                    initialRestingOffset={
+                      isSlotActive ? todoListRestingOffset : inactiveProps!.restingOffset
+                    }
+                    isActive={isSlotActive}
+                    keyExtractor={getAppTodoListItemKey}
+                    listHeaderStyle={styles.todoListHeaderChrome}
+                    listStyle={styles.todoListForeground}
+                    memoryKey={`navbar:${slotItem.slotNumber}`}
+                    onActiveScroll={handleListScroll}
+                    onSyncActiveOffset={syncDeckActiveOffset}
+                    renderItem={slotRenderItem}
+                  />
+                );
+              })}
+              {!isNavbarDeckActive ? (
+                <TodoFlatList
+                  onLayout={todoScrollMemory.onLayout}
+                  onContentSizeChange={todoScrollMemory.onContentSizeChange}
+                  onScrollBeginDrag={todoScrollMemory.onScrollBeginDrag}
+                  ref={todoListRef}
+                  alwaysBounceVertical={false}
+                  bounces={false}
+                  contentContainerStyle={todoListContentContainerStyle}
+                  data={appTodoListData}
+                  todoRows={todoListRows}
+                  expansion={sectionExpansion}
+                  extraData={todoListExtraData}
+                  initialNumToRender={12}
+                  keyboardDismissMode="on-drag"
+                  keyboardShouldPersistTaps="handled"
+                  keyExtractor={getAppTodoListItemKey}
+                  ListEmptyComponent={todoListEmptyComponent}
+                  ListFooterComponent={todoListFooterComponent}
+                  ListHeaderComponent={todoListHeaderComponent}
+                  ListHeaderComponentStyle={styles.todoListHeaderChrome}
+                  maxToRenderPerBatch={10}
+                  onScroll={handleCombinedTodoListScroll}
+                  removeClippedSubviews={false}
+                  renderItem={renderTodoItem}
+                  scrollEventThrottle={16}
+                  showsVerticalScrollIndicator={false}
+                  style={styles.todoListForeground}
+                  updateCellsBatchingPeriod={16}
+                  windowSize={5}
+                />
+              ) : null}
               </View>
               </View>
             </PanGestureHandler>
@@ -22672,15 +23306,12 @@ function TodoApp() {
             isSearchTab={navTab === 'search' || navTab === 'notifications'}
             items={quickPresetNavItems}
             onLongPressSlot={handleQuickPresetNavLongPress}
-            onPressItem={(item, event, phase) => (
-              handleQuickPresetNavPress(item.preset, item.slotNumber, event, phase)
-            )}
+            onPressItem={handleQuickPresetNavPress}
             onReleaseSlot={(slotNumber) => {
               setHeldQuickPresetNavSlotNumber((current) => (
                 current === slotNumber ? null : current
               ));
             }}
-            pressDelayMs={QUICK_PRESET_NAV_PRESS_DELAY_MS}
             selectedBackgroundColor={THEME_ACCENT_SOFT}
           />
           <View pointerEvents="none" style={styles.bottomNavSeparator} />
@@ -24102,12 +24733,13 @@ function TodoApp() {
           </View>
         ) : null}
 
+        {latestWidgetModalTodo ? (
         <Modal
           animationType="fade"
           onRequestClose={closeLatestWidgetModal}
           statusBarTranslucent={Platform.OS === 'android'}
           transparent
-          visible={latestWidgetModalTodo !== null}
+          visible
         >
           <View
             accessibilityViewIsModal
@@ -24214,13 +24846,15 @@ function TodoApp() {
             ) : null}
           </View>
         </Modal>
+        ) : null}
 
+        {activeDeletedTodoDetail ? (
         <Modal
           animationType="fade"
           onRequestClose={closeDeletedTodoDetailModal}
           statusBarTranslucent={Platform.OS === 'android'}
           transparent
-          visible={activeDeletedTodoDetail !== null}
+          visible
         >
           <View style={styles.deletedTodoDetailModalRoot}>
             <Pressable
@@ -24302,6 +24936,7 @@ function TodoApp() {
             ) : null}
           </View>
         </Modal>
+        ) : null}
 
         <CreateDrawerHost
           androidHostRef={searchCommandHostRef}
@@ -24369,6 +25004,7 @@ function TodoApp() {
           onShow={scheduleCreateDrawerInputFocus}
           visible={createDrawerVisible}
         >
+          {createDrawerVisible ? (
           <View style={styles.createDrawerModalRoot}>
             <Animated.View
               pointerEvents="box-none"
@@ -25071,8 +25707,10 @@ function TodoApp() {
               />
             ) : null}
           </View>
+          ) : null}
         </CreateDrawerHost>
 
+        {datePickerVisible ? (
         <SimpleCalendarModal
           onClear={clearPickedDate}
           onClose={closeDatePicker}
@@ -25080,6 +25718,7 @@ function TodoApp() {
           value={datePickerValue}
           visible={datePickerVisible}
         />
+        ) : null}
 
         <ReminderTimeModal
           ref={reminderTimeModalRef}
@@ -25110,53 +25749,59 @@ function TodoApp() {
           onEdit={() => { setRoutineLogsTodoId(null); openTodoEditor(routineLogsTodo, 'title'); editorReturnRef.current = { kind: 'routine', id: routineLogsTodo.id }; }}
         />}
 
+        {habitReminderModalVisible ? (
         <HabitReminderModal
           onClose={closeCreateHabitModal}
           onConfirm={confirmCreateHabit}
           value={habitDraft}
           visible={habitReminderModalVisible}
         />
+        ) : null}
 
+        {repeatReminderModalVisible ? (
         <RepeatReminderModal
           onClose={closeCreateRepeatModal}
           onConfirm={confirmCreateRepeat}
           value={repeatDraft}
           visible={repeatReminderModalVisible}
         />
+        ) : null}
 
-        <FilterConfigScreen
-          avoidedFilters={avoidedFilters}
-          availableTags={availableTodoTags}
-          dateLabelDisplayMode={dateLabelDisplayMode}
-          filterColors={filterColors}
-          filters={selectedFilters}
-          uiState={filterConfigUiState}
-          isListItemSelected={(item) => (
-            isListMenuItemSelected(item, selectedFilters.list, listMenuTree)
-          )}
-          listMenuItems={filterConfigListItems}
-          metaTagVisibility={metaTagVisibility}
-          groupMode={effectiveGroupMode}
-          onClearFilters={clearFilters}
-          onClearSection={clearMenuSection}
-          onClose={closeFilterConfigModal}
-          onDateMenuPress={handleDateMenuLabelPress}
-          onRemoveFilter={removeFilter}
-          onRemoveListItem={removeListMenuItem}
-          onSelectGroup={selectTodoGroupMode}
-          onSelectSort={selectTodoSortMode}
-          onShowResults={showTodoItems}
-          onToggleFilter={toggleFilterValue}
-          onToggleHabitItemsFilter={toggleHabitItemsFilter}
-          onToggleRepeatingItemsFilter={toggleRepeatingItemsFilter}
-          onToggleListItem={toggleListMenuItem}
-          onToggleDateLabelDisplayMode={toggleDateLabelDisplayMode}
-          onToggleMetaTag={toggleMetaTagVisibility}
-          onUiStateChange={setFilterConfigUiState}
-          resultCount={sortedTodos.length}
-          sortMode={effectiveSortMode}
-          visible={filterConfigModalVisible}
-        />
+        {filterConfigModalVisible ? (
+          <FilterConfigScreen
+            avoidedFilters={avoidedFilters}
+            availableTags={availableTodoTags}
+            dateLabelDisplayMode={dateLabelDisplayMode}
+            filterColors={filterColors}
+            filters={selectedFilters}
+            uiState={filterConfigUiState}
+            isListItemSelected={(item) => (
+              isListMenuItemSelected(item, selectedFilters.list, listMenuTree)
+            )}
+            listMenuItems={filterConfigListItems}
+            metaTagVisibility={metaTagVisibility}
+            groupMode={effectiveGroupMode}
+            onClearFilters={clearFilters}
+            onClearSection={clearMenuSection}
+            onClose={closeFilterConfigModal}
+            onDateMenuPress={handleDateMenuLabelPress}
+            onRemoveFilter={removeFilter}
+            onRemoveListItem={removeListMenuItem}
+            onSelectGroup={selectTodoGroupMode}
+            onSelectSort={selectTodoSortMode}
+            onShowResults={showTodoItems}
+            onToggleFilter={toggleFilterValue}
+            onToggleHabitItemsFilter={toggleHabitItemsFilter}
+            onToggleRepeatingItemsFilter={toggleRepeatingItemsFilter}
+            onToggleListItem={toggleListMenuItem}
+            onToggleDateLabelDisplayMode={toggleDateLabelDisplayMode}
+            onToggleMetaTag={toggleMetaTagVisibility}
+            onUiStateChange={setFilterConfigUiState}
+            resultCount={sortedTodos.length}
+            sortMode={effectiveSortMode}
+            visible={filterConfigModalVisible}
+          />
+        ) : null}
 
         {settingsModalVisible ? (
           <View style={styles.settingsOverlay}>
@@ -26900,12 +27545,13 @@ function TodoApp() {
             </View>
           </View>
         ) : null}
+        {settingsHistoryPreviewTarget !== null && settingsHistoryPreviewEntry !== null ? (
         <Modal
           animationType="fade"
           onRequestClose={closeSettingsHistoryPreview}
           presentationStyle="overFullScreen"
           transparent
-          visible={settingsHistoryPreviewTarget !== null && settingsHistoryPreviewEntry !== null}
+          visible
         >
           <GestureHandlerRootView style={styles.settingsHistoryPreviewRoot}>
             <View style={styles.settingsHistoryPreviewBackdrop}>
@@ -27090,12 +27736,14 @@ function TodoApp() {
             </View>
           </GestureHandlerRootView>
         </Modal>
+        ) : null}
+        {googleDriveBackupPicker !== null ? (
         <Modal
           animationType="fade"
           onRequestClose={closeGoogleDriveBackupPicker}
           presentationStyle="overFullScreen"
           transparent
-          visible={googleDriveBackupPicker !== null}
+          visible
         >
           <GestureHandlerRootView style={styles.googleDrivePickerModalRoot}>
             <View style={styles.presetSaveModalBackdrop}>
@@ -27215,13 +27863,15 @@ function TodoApp() {
           </View>
           </GestureHandlerRootView>
         </Modal>
+        ) : null}
+        {filterListCreateModalVisible ? (
         <Modal
           animationType="fade"
           onRequestClose={closeFilterListCreateModal}
           onShow={focusFilterListCreateInput}
           presentationStyle="overFullScreen"
           transparent
-          visible={filterListCreateModalVisible}
+          visible
         >
           <View style={styles.presetSaveModalBackdrop}>
             <Pressable
@@ -27313,12 +27963,14 @@ function TodoApp() {
             </KeyboardAvoidingView>
           </View>
         </Modal>
+        ) : null}
+        {presetSaveModalVisible ? (
         <Modal
           animationType="fade"
           onRequestClose={closePresetSaveModal}
           onShow={focusPresetSaveInput}
           transparent
-          visible={presetSaveModalVisible}
+          visible
         >
           <View style={styles.presetSaveModalBackdrop}>
             <Pressable
@@ -27384,6 +28036,8 @@ function TodoApp() {
             </KeyboardAvoidingView>
           </View>
         </Modal>
+        ) : null}
+        {searchKeywordModalVisible ? (
         <Modal
           animationType="fade"
           onRequestClose={closeSearchKeywordModal}
@@ -27392,7 +28046,7 @@ function TodoApp() {
           }}
           presentationStyle="overFullScreen"
           transparent
-          visible={searchKeywordModalVisible}
+          visible
         >
           <View
             style={[
@@ -27523,12 +28177,14 @@ function TodoApp() {
             </View>
           </View>
         </Modal>
+        ) : null}
+        {activeTodoContentUrl !== null ? (
         <Modal
           animationType="fade"
           onRequestClose={closeTodoContentLinkOptions}
           presentationStyle="overFullScreen"
           transparent
-          visible={activeTodoContentUrl !== null}
+          visible
         >
           <View style={styles.todoContentLinkOptionsRoot}>
             <Pressable
@@ -27574,6 +28230,7 @@ function TodoApp() {
             </View>
           </View>
         </Modal>
+        ) : null}
         {voiceStatus !== 'idle' && !createDrawerVisible ? (
           <VoiceListeningIndicator
             bottomInset={Platform.OS === 'android' ? 20 : 28}
@@ -32561,49 +33218,92 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
   },
-  todoSectionCardShadow: {
-    alignSelf: 'stretch',
-    backgroundColor: THEME_CARD,
-    borderRadius: CARD_BORDER_RADIUS,
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
-    elevation: 1,
-    width: '100%',
+  sectionHeaderRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    minHeight: 48,
+    paddingBottom: 10,
+    paddingHorizontal: 16,
+    paddingTop: 12,
   },
-  todoSectionCardShadowExpanded: {
-    backgroundColor: 'transparent',
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-    elevation: 0,
-    shadowOpacity: 0,
-  },
-  todoSectionCard: {
+  sectionHeaderBackground: {
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: THEME_CARD,
-    borderRadius: CARD_BORDER_RADIUS,
-    borderWidth: StyleSheet.hairlineWidth,
     borderColor: THEME_BORDER,
-    overflow: 'hidden',
-    width: '100%',
-  },
-  todoSectionCardExpanded: {
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
     borderWidth: StyleSheet.hairlineWidth,
     borderBottomWidth: 0,
+    borderTopLeftRadius: CARD_BORDER_RADIUS,
+    borderTopRightRadius: CARD_BORDER_RADIUS,
+  },
+  sectionHeaderBackgroundCollapsed: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomLeftRadius: CARD_BORDER_RADIUS,
+    borderBottomRightRadius: CARD_BORDER_RADIUS,
+  },
+  sectionHeaderPressable: {
+    alignItems: 'center',
+    flex: 1,
+    flexDirection: 'row',
+    minHeight: 24,
+    minWidth: 0,
+  },
+  sectionHeaderTitle: {
+    color: THEME_TEXT,
+    flex: 1,
+    fontFamily: APP_FONT_FAMILY,
+    fontSize: 16.5,
+    fontWeight: FONT_SEMIBOLD,
+    includeFontPadding: false,
+    letterSpacing: -0.2,
+    lineHeight: 22,
+    marginRight: 12,
+    minWidth: 0,
+  },
+  sectionHeaderMeta: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexShrink: 0,
+    gap: 6,
+  },
+  sectionEmptyBody: {
+    alignItems: 'center',
+    backgroundColor: THEME_CARD,
+    borderBottomLeftRadius: CARD_BORDER_RADIUS,
+    borderBottomRightRadius: CARD_BORDER_RADIUS,
+    borderColor: THEME_BORDER,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderRightWidth: StyleSheet.hairlineWidth,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+  },
+  presetDeckPageActive: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 1,
+    zIndex: 1,
+  },
+  presetDeckPageHidden: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0,
+    zIndex: 0,
   },
   todoSectionGroupedShell: {
     backgroundColor: THEME_CARD,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+    borderBottomWidth: 0,
     borderColor: THEME_BORDER,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderRightWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 0,
     paddingHorizontal: 16,
   },
   todoSectionGroupedShellHighlighted: {
     backgroundColor: THEME_ACCENT_SOFT,
   },
   todoSectionPriorityRail: {
+    borderBottomRightRadius: 0,
     bottom: 0,
     left: 0,
     position: 'absolute',
@@ -32616,56 +33316,13 @@ const styles = StyleSheet.create({
     bottom: 24,
   },
   todoSectionGroupedShellLast: {
-    borderBottomColor: THEME_BORDER,
     borderBottomLeftRadius: CARD_BORDER_RADIUS,
     borderBottomRightRadius: CARD_BORDER_RADIUS,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    elevation: 0,
-    overflow: 'hidden',
     paddingBottom: 12,
-    shadowOpacity: 0,
-  },
-  todoSectionHeader: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'flex-start',
-    minHeight: 48,
-    paddingBottom: 10,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    width: '100%',
-  },
-  todoSectionHeaderPressable: {
-    alignSelf: 'stretch',
-    flex: 1,
-    flexBasis: 0,
-    flexShrink: 1,
-    justifyContent: 'center',
-    minHeight: 24,
-    minWidth: 0,
-  },
-  searchPropertyHeaderPressable: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    width: '100%',
-  },
-  todoSectionHeaderMain: {
-    alignItems: 'center',
-    flex: 1,
-    flexDirection: 'row',
-    gap: 8,
-    minHeight: 24,
-    minWidth: 0,
-    width: '100%',
   },
   todoGroupHeaderPressed: {
     opacity: 0.72,
-  },
-  todoSectionHeaderMeta: {
-    alignItems: 'center',
-    flexDirection: 'row',
-    flexShrink: 0,
-    gap: 6,
   },
   todoSectionAddButton: {
     alignItems: 'center',
@@ -32678,18 +33335,6 @@ const styles = StyleSheet.create({
   todoSectionAddButtonPressed: {
     backgroundColor: THEME_ACCENT_SOFT,
     opacity: 0.85,
-  },
-  todoSectionTitle: {
-    color: THEME_TEXT,
-    flex: 1,
-    fontFamily: APP_FONT_FAMILY,
-    fontSize: 16.5,
-    fontWeight: FONT_SEMIBOLD,
-    includeFontPadding: false,
-    letterSpacing: -0.2,
-    lineHeight: 22,
-    marginRight: 12,
-    minWidth: 0,
   },
   todoGroupCount: {
     color: THEME_TEXT_SECONDARY,

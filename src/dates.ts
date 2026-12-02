@@ -61,6 +61,83 @@ const DATE_PRESET_LABELS: Record<string, string> = {
 };
 
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const DATE_FORMAT_CACHE_LIMIT = 512;
+
+let cachedMonthDayFormatter: Intl.DateTimeFormat | null | undefined;
+let cachedWeekdayMonthDayFormatter: Intl.DateTimeFormat | null | undefined;
+let cachedLongMonthFormatter: Intl.DateTimeFormat | null | undefined;
+const monthDayLabelCache = new Map<string, string>();
+const weekdayMonthDayLabelCache = new Map<string, string>();
+const longMonthLabelCache = new Map<number, string>();
+const parsedISODateMsCache = new Map<string, number | null>();
+
+const getMonthDayFormatter = (): Intl.DateTimeFormat | null => {
+  if (cachedMonthDayFormatter === undefined) {
+    cachedMonthDayFormatter = typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
+      ? new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
+      : null;
+  }
+
+  return cachedMonthDayFormatter;
+};
+
+const getWeekdayMonthDayFormatter = (): Intl.DateTimeFormat | null => {
+  if (cachedWeekdayMonthDayFormatter === undefined) {
+    cachedWeekdayMonthDayFormatter = typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
+      ? new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+      : null;
+  }
+
+  return cachedWeekdayMonthDayFormatter;
+};
+
+const getLongMonthFormatter = (): Intl.DateTimeFormat | null => {
+  if (cachedLongMonthFormatter === undefined) {
+    cachedLongMonthFormatter = typeof Intl !== 'undefined' && typeof Intl.DateTimeFormat === 'function'
+      ? new Intl.DateTimeFormat(undefined, { month: 'long' })
+      : null;
+  }
+
+  return cachedLongMonthFormatter;
+};
+
+const formatCachedMonthDay = (date: Date): string => {
+  const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  const cached = monthDayLabelCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const formatter = getMonthDayFormatter();
+  const formatted = formatter
+    ? formatter.format(date)
+    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (monthDayLabelCache.size >= DATE_FORMAT_CACHE_LIMIT) {
+    monthDayLabelCache.clear();
+  }
+  monthDayLabelCache.set(key, formatted);
+  return formatted;
+};
+
+const formatCachedWeekdayMonthDay = (date: Date): string => {
+  const key = `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+  const cached = weekdayMonthDayLabelCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const formatter = getWeekdayMonthDayFormatter();
+  const formatted = formatter
+    ? formatter.format(date)
+    : date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  if (weekdayMonthDayLabelCache.size >= DATE_FORMAT_CACHE_LIMIT) {
+    weekdayMonthDayLabelCache.clear();
+  }
+  weekdayMonthDayLabelCache.set(key, formatted);
+  return formatted;
+};
+
+export const formatShortMonthDayDate = (date: Date): string => formatCachedMonthDay(date);
 
 const capitalizeWords = (value: string) =>
   value
@@ -95,7 +172,14 @@ export const parseISODateLabel = (label: string): Date | null => {
     return null;
   }
 
-  const [year, month, day] = label.split('-').map(Number);
+  const cachedMs = parsedISODateMsCache.get(label);
+  if (cachedMs !== undefined) {
+    return cachedMs === null ? null : new Date(cachedMs);
+  }
+
+  const year = Number(label.slice(0, 4));
+  const month = Number(label.slice(5, 7));
+  const day = Number(label.slice(8, 10));
   const date = new Date(year, month - 1, day);
 
   if (
@@ -103,9 +187,17 @@ export const parseISODateLabel = (label: string): Date | null => {
     || date.getMonth() !== month - 1
     || date.getDate() !== day
   ) {
+    if (parsedISODateMsCache.size >= DATE_FORMAT_CACHE_LIMIT) {
+      parsedISODateMsCache.clear();
+    }
+    parsedISODateMsCache.set(label, null);
     return null;
   }
 
+  if (parsedISODateMsCache.size >= DATE_FORMAT_CACHE_LIMIT) {
+    parsedISODateMsCache.clear();
+  }
+  parsedISODateMsCache.set(label, date.getTime());
   return date;
 };
 
@@ -118,11 +210,7 @@ export const formatDateFilterLabel = (label: string): string => {
 
   const customDate = parseISODateLabel(formattedLabel);
   if (customDate) {
-    return customDate.toLocaleDateString(undefined, {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-    });
+    return formatCachedWeekdayMonthDay(customDate);
   }
 
   return formattedLabel;
@@ -376,10 +464,7 @@ const formatSupplementalCalendarDateLabel = (
     return null;
   }
 
-  return resolvedDate.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatCachedMonthDay(resolvedDate);
 };
 
 export const formatDateDisplayLabelParts = (
@@ -460,10 +545,7 @@ export const formatCompactDateFilterLabel = (
       return 'Yesterday';
     }
 
-    return date.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-    });
+    return formatCachedMonthDay(date);
   }
 
   return formattedLabel;
@@ -483,10 +565,7 @@ export const formatCreatedMetaLabel = (createdAt: number): string => {
     return 'Yesterday';
   }
 
-  return createdDay.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  });
+  return formatCachedMonthDay(createdDay);
 };
 
 export const isDateFilterOverdue = (
@@ -859,5 +938,17 @@ export const buildCalendarMonthGrid = (visibleMonth: Date): CalendarCell[][] => 
   return weeks;
 };
 
-export const formatCalendarMonthTitle = (date: Date): string =>
-  date.toLocaleDateString(undefined, { month: 'long' });
+export const formatCalendarMonthTitle = (date: Date): string => {
+  const month = date.getMonth();
+  const cached = longMonthLabelCache.get(month);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const formatter = getLongMonthFormatter();
+  const formatted = formatter
+    ? formatter.format(date)
+    : date.toLocaleDateString(undefined, { month: 'long' });
+  longMonthLabelCache.set(month, formatted);
+  return formatted;
+};

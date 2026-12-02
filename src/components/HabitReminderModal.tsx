@@ -42,7 +42,7 @@ type HabitReminderModalProps = {
   onConfirm: (value: HabitInterval | null) => void;
 };
 
-export function HabitReminderModal({
+export const HabitReminderModal = React.memo(function HabitReminderModal({
   visible,
   value,
   onClose,
@@ -145,7 +145,7 @@ export function HabitReminderModal({
       </View>
     </Modal>
   );
-}
+}, (prev, next) => !prev.visible && !next.visible);
 
 const styles = StyleSheet.create({
   root: {

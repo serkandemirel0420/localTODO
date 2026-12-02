@@ -6,13 +6,15 @@ type ScrollTarget = { scrollToOffset?: (options: { offset: number; animated: boo
   scrollTo?: (options: { y: number; animated: boolean }) => void };
 
 export function useRememberedScroll(key: string, target: RefObject<ScrollTarget | null>,
-  options: { active?: boolean; fallback?: number; onRestore?: (offset: number) => void } = {}) {
+  options: { active?: boolean; fallback?: number; onRestore?: (offset: number) => void; skipRestore?: boolean } = {}) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const active = options.active !== false;
   const state = useRef({ key, active, pending: true, tracking: false, height: 0, content: 0, loaded: false });
-  if (state.current.key !== key || state.current.active !== active)
-    state.current = { ...state.current, key, active, pending: true, tracking: false, content: 0 };
+  if (state.current.key !== key || state.current.active !== active) {
+    const skip = options.skipRestore === true;
+    state.current = { ...state.current, key, active, pending: !skip, tracking: skip, content: 0 };
+  }
   const restore = useCallback(() => {
     const s = state.current;
     if (!s.pending || !s.loaded || optionsRef.current.active === false || !target.current) return;
@@ -37,6 +39,7 @@ export function useRememberedScroll(key: string, target: RefObject<ScrollTarget 
     return () => { cancelled = true; cancelAnimationFrame(frame); };
   }, [key, options.active, restore]);
   return {
+    cancelRestore: () => { state.current.pending = false; state.current.tracking = true; },
     onLayout: (event: LayoutChangeEvent) => { state.current.height = event.nativeEvent.layout.height; restore(); },
     onContentSizeChange: (_width: number, height: number) => { state.current.content = height; restore(); },
     onScrollBeginDrag: () => { state.current.pending = false; state.current.tracking = true; },

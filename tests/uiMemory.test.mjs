@@ -77,9 +77,9 @@ test('scroll restoration waits for content and restores again after reopening a 
   );
   const scrolled = [];
   const ref = { current: { scrollToOffset: ({ offset }) => scrolled.push(offset) } };
-  async function render(key, active = true) {
+  async function render(key, active = true, skipRestore = false) {
     cursor = 0; effects = [];
-    const handlers = module.exports.useRememberedScroll(key, ref, { active });
+    const handlers = module.exports.useRememberedScroll(key, ref, { active, skipRestore });
     effects.forEach(fn => fn());
     await Promise.resolve();
     while (frames.size) { const batch = [...frames.values()]; frames.clear(); batch.forEach(fn => fn()); }
@@ -105,4 +105,10 @@ test('scroll restoration waits for content and restores again after reopening a 
   handlers = await render('one');
   handlers.onContentSizeChange(100, 1600);
   assert.equal(scrolled.at(-1), 710);
+  const countBeforeSkip = scrolled.length;
+  handlers = await render('two', true, true);
+  handlers.onContentSizeChange(100, 1000);
+  assert.equal(scrolled.length, countBeforeSkip);
+  handlers.onScroll({ nativeEvent: { contentOffset: { y: 320 } } });
+  assert.equal(offsets.two, 320);
 });

@@ -34,7 +34,7 @@ type RepeatReminderModalProps = {
   onConfirm: (value: RepeatPreset) => void;
 };
 
-export function RepeatReminderModal({
+export const RepeatReminderModal = React.memo(function RepeatReminderModal({
   visible,
   value,
   onClose,
@@ -112,7 +112,7 @@ export function RepeatReminderModal({
       </View>
     </Modal>
   );
-}
+}, (prev, next) => !prev.visible && !next.visible);
 
 const styles = StyleSheet.create({
   root: {

@@ -1,6 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRecyclingState } from '@shopify/flash-list';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   type GestureResponderEvent,
@@ -13,7 +12,6 @@ import {
 } from 'react-native';
 import {
   LongPressGestureHandler,
-  Swipeable,
   State,
   TouchableOpacity as GestureTouchableOpacity,
   type LongPressGestureHandlerStateChangeEvent,
@@ -23,6 +21,7 @@ import { TodoContentLinkText } from './TodoContentLinkText';
 import { TodoMetaTags } from './TodoMetaTags';
 import {
   getDateFilterSortRank,
+  parseISODateLabel,
   type DateLabelDisplayMode,
 } from '../dates';
 import {
@@ -75,7 +74,6 @@ const LEFT_SWIPE_ACTION_WIDTH =
 const RIGHT_SWIPE_ACTION_WIDTH = SWIPE_ACTION_BUTTON_WIDTH + (SWIPE_ACTION_EDGE_PADDING * 2);
 const LEFT_SWIPE_OPEN_DISTANCE = 44;
 const RIGHT_SWIPE_OPEN_DISTANCE = 38;
-const SWIPE_DRAG_START_DISTANCE = 8;
 const GROUPED_SWIPE_DRAG_START_DISTANCE = 6;
 const GROUPED_SWIPE_DIRECTION_RATIO = 1.1;
 const TODO_ROW_CONTENT_PREVIEW_MAX_LENGTH = 60;
@@ -94,8 +92,6 @@ type SearchHighlightRange = {
   end: number;
   start: number;
 };
-
-type SwipeActionAnimation = ReturnType<Animated.Value['interpolate']>;
 
 const isCheckboxLongPress = (
   event: LongPressGestureHandlerStateChangeEvent,
@@ -124,12 +120,14 @@ const isCheckboxLongPress = (
 
 type TodoSwipeController = {
   close: () => void;
+  reset: () => void;
 };
 
-type GroupedTodoSwipeContainerProps = {
+type TodoSwipeContainerProps = {
   children: React.ReactNode;
   enabled: boolean;
   isDone: boolean;
+  isGroupedLayout: boolean;
   onClose: (controller: TodoSwipeController) => void;
   onDelete: () => void;
   onDone: () => void;
@@ -140,13 +138,14 @@ type GroupedTodoSwipeContainerProps = {
 
 let openTodoSwipeable: TodoSwipeController | null = null;
 
-const GroupedTodoSwipeContainer = React.forwardRef<
+const TodoSwipeContainer = React.forwardRef<
   TodoSwipeController,
-  GroupedTodoSwipeContainerProps
->(function GroupedTodoSwipeContainer({
+  TodoSwipeContainerProps
+>(function TodoSwipeContainer({
   children,
   enabled,
   isDone,
+  isGroupedLayout,
   onClose,
   onDelete,
   onDone,
@@ -156,9 +155,19 @@ const GroupedTodoSwipeContainer = React.forwardRef<
 }, forwardedRef) {
   const translateX = useRef(new Animated.Value(0)).current;
   const controllerRef = useRef<TodoSwipeController | null>(null);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const isOpenRef = useRef(false);
   const swipeAnimationRunRef = useRef(0);
   const [actionsVisible, setActionsVisible] = useState(false);
+
+  const reset = useCallback(() => {
+    swipeAnimationRunRef.current += 1;
+    translateX.stopAnimation();
+    translateX.setValue(0);
+    isOpenRef.current = false;
+    setActionsVisible(false);
+  }, [translateX]);
 
   const close = useCallback(() => {
     const runId = swipeAnimationRunRef.current + 1;
@@ -181,13 +190,13 @@ const GroupedTodoSwipeContainer = React.forwardRef<
     });
   }, [onClose, translateX]);
 
-  const controller = useMemo<TodoSwipeController>(() => ({ close }), [close]);
+  const controller = useMemo<TodoSwipeController>(() => ({ close, reset }), [close, reset]);
   controllerRef.current = controller;
   React.useImperativeHandle(forwardedRef, () => controller, [controller]);
 
   const panResponder = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponderCapture: (_event, gesture) => (
-      enabled &&
+      enabledRef.current &&
       Math.abs(gesture.dx) > GROUPED_SWIPE_DRAG_START_DISTANCE &&
       Math.abs(gesture.dx) > Math.abs(gesture.dy) * GROUPED_SWIPE_DIRECTION_RATIO
     ),
@@ -240,7 +249,7 @@ const GroupedTodoSwipeContainer = React.forwardRef<
     },
     onPanResponderTerminate: close,
     onPanResponderTerminationRequest: () => false,
-  }), [close, controller, enabled, onMenu, onOpen, onStart, translateX]);
+  }), [close, controller, onMenu, onOpen, onStart, translateX]);
 
   useEffect(() => () => {
     if (isOpenRef.current && controllerRef.current) {
@@ -251,7 +260,12 @@ const GroupedTodoSwipeContainer = React.forwardRef<
   const shouldRenderActions = actionsVisible || isOpenRef.current;
 
   return (
-    <View style={styles.lightweightSwipeContainer}>
+    <View
+      style={[
+        styles.lightweightSwipeContainer,
+        !isGroupedLayout && styles.lightweightSwipeContainerStandalone,
+      ]}
+    >
       {shouldRenderActions ? (
         <>
           <View style={styles.lightweightSwipeActionsLeft}>
@@ -303,6 +317,7 @@ const GroupedTodoSwipeContainer = React.forwardRef<
         {...panResponder.panHandlers}
         style={[
           styles.lightweightSwipeSurface,
+          !isGroupedLayout && styles.lightweightSwipeSurfaceStandalone,
           { transform: [{ translateX }] },
         ]}
       >
@@ -314,6 +329,10 @@ const GroupedTodoSwipeContainer = React.forwardRef<
 
 const getTodoRowTextPreview = (text: string, maxLength: number) => {
   const compactText = text.trim().replace(/\s+/g, ' ');
+  if (compactText.length <= maxLength) {
+    return compactText;
+  }
+
   const compactChars = Array.from(compactText);
 
   if (compactChars.length <= maxLength) {
@@ -326,8 +345,25 @@ const getTodoRowTextPreview = (text: string, maxLength: number) => {
     .trimEnd()}${TODO_ROW_PREVIEW_ELLIPSIS}`;
 };
 
-const getBestTodoDateLabel = (todo: Todo): string => {
-  const now = new Date();
+let cachedRowDateStatusKey = '';
+let cachedRowDateStatusDate = new Date();
+
+const getRowDateForStatusKey = (dateStatusKey: string): Date => {
+  if (dateStatusKey && dateStatusKey === cachedRowDateStatusKey) {
+    return cachedRowDateStatusDate;
+  }
+
+  const parsed = dateStatusKey ? parseISODateLabel(dateStatusKey) : null;
+  if (parsed) {
+    cachedRowDateStatusKey = dateStatusKey;
+    cachedRowDateStatusDate = parsed;
+    return parsed;
+  }
+
+  return new Date();
+};
+
+const getBestTodoDateLabel = (todo: Todo, now: Date): string => {
   let bestLabel = '';
   let bestRank = getDateFilterSortRank('', now, todo.createdAt);
 
@@ -543,40 +579,65 @@ function TodoRowComponent({
   showPriorityRail = true,
   swipeDisabled = false,
 }: TodoRowProps) {
-  const swipeableRef = useRef<Swipeable | null>(null);
-  const groupedSwipeableRef = useRef<TodoSwipeController | null>(null);
+  const swipeContainerRef = useRef<TodoSwipeController | null>(null);
+  const swipeDirtyRef = useRef(false);
+  const prevItemIdRef = useRef(item.id);
   const createFromSettingsLongPressActiveRef = useRef(false);
+  const suppressNextPressRef = useRef(false);
   const contentLinkPressActiveRef = useRef(false);
   const pressedFieldRef = useRef<'content' | 'title'>('title');
-  const [isSwipeOpen, setIsSwipeOpen] = useRecyclingState(false, [item.id]);
+  const [isSwipeOpen, setIsSwipeOpen] = useState(false);
   const isGroupedLayout = layout === 'grouped';
   const fallbackRowHeight = isGroupedLayout ? GROUPED_ROW_MIN_HEIGHT : 56;
-  const swipeActionInset = isGroupedLayout ? 2 : 0;
-  const effectiveMetaTagVisibility = applyHiddenMetaTagKinds(
-    metaTagVisibility,
-    hiddenMetaTagKinds,
+  const effectiveMetaTagVisibility = useMemo(
+    () => applyHiddenMetaTagKinds(metaTagVisibility, hiddenMetaTagKinds),
+    [hiddenMetaTagKinds, metaTagVisibility],
   );
-  const rawDateStatusLabel = effectiveMetaTagVisibility.date
-    ? getBestTodoDateLabel(item)
-    : '';
+  const rawDateStatusLabel = useMemo(
+    () => (
+      effectiveMetaTagVisibility.date
+        ? getBestTodoDateLabel(item, getRowDateForStatusKey(dateStatusKey))
+        : ''
+    ),
+    [dateStatusKey, effectiveMetaTagVisibility.date, item],
+  );
   const listStatusLabel = item.filters.list[0] ?? '';
   const priorityStatusLabel = getBestOrderedFilterLabel(
     item.filters.priority,
     PRIORITY_MENU_ITEMS,
     '',
   );
-  const itemBackgroundTheme = listStatusLabel
-    ? getFilterColorTheme(filterColors, 'list', listStatusLabel)
-    : null;
-  const priorityRailTheme = priorityStatusLabel && priorityStatusLabel !== 'None'
-    ? (
-        getFilterColorTheme(filterColors, 'priorityBorder', priorityStatusLabel) ??
-        getFilterColorTheme(filterColors, 'priority', priorityStatusLabel)
-      )
-    : null;
-  const content = item.content.replace(ZERO_WIDTH_SPACER_PATTERN, '').trim();
-  const contentPreview = getTodoRowTextPreview(content, TODO_ROW_CONTENT_PREVIEW_MAX_LENGTH);
-  const contentPreviewIsTruncated = contentPreview !== content.trim().replace(/\s+/g, ' ');
+  const itemBackgroundTheme = useMemo(
+    () => (
+      listStatusLabel
+        ? getFilterColorTheme(filterColors, 'list', listStatusLabel)
+        : null
+    ),
+    [filterColors, listStatusLabel],
+  );
+  const priorityRailTheme = useMemo(
+    () => (
+      priorityStatusLabel && priorityStatusLabel !== 'None'
+        ? (
+            getFilterColorTheme(filterColors, 'priorityBorder', priorityStatusLabel) ??
+            getFilterColorTheme(filterColors, 'priority', priorityStatusLabel)
+          )
+        : null
+    ),
+    [filterColors, priorityStatusLabel],
+  );
+  const { contentPreview, contentPreviewIsTruncated } = useMemo(() => {
+    const content = item.content.replace(ZERO_WIDTH_SPACER_PATTERN, '').trim();
+    if (!content) {
+      return { contentPreview: '', contentPreviewIsTruncated: false };
+    }
+    const compact = content.replace(/\s+/g, ' ');
+    const preview = getTodoRowTextPreview(compact, TODO_ROW_CONTENT_PREVIEW_MAX_LENGTH);
+    return {
+      contentPreview: preview,
+      contentPreviewIsTruncated: preview !== compact,
+    };
+  }, [item.content]);
   const displayTitle = useMemo(
     () => item.text.trim().replace(/\s+/g, ' '),
     [item.text],
@@ -605,32 +666,52 @@ function TodoRowComponent({
   const isHighlightedForSelection = selectMode && isSelected;
   const isVisuallyDone = item.done || isCompletionFeedback;
   const swipeEnabled = !swipeDisabled && !isPendingDelete && !isMenuTarget && !selectMode;
-  const useStaticRowContainer = selectMode;
+  const useStaticRowContainer = selectMode || swipeDisabled;
   const hasDisplayTitle = displayTitle.replace(ZERO_WIDTH_SPACER_PATTERN, '').trim().length > 0;
   const canCreateFromSettings =
     !selectMode &&
     !isPendingDelete &&
     !isCompletionFeedback &&
     Boolean(onCreateFromSettings);
+  useLayoutEffect(() => {
+    if (prevItemIdRef.current === item.id) {
+      return;
+    }
+
+    prevItemIdRef.current = item.id;
+    setIsSwipeOpen(false);
+
+    if (openTodoSwipeable && openTodoSwipeable === swipeContainerRef.current) {
+      openTodoSwipeable = null;
+    }
+
+    if (swipeDirtyRef.current) {
+      swipeDirtyRef.current = false;
+      swipeContainerRef.current?.reset();
+    }
+  }, [item.id]);
+
   useEffect(() => {
     if (!isMenuTarget) {
       return;
     }
 
-    swipeableRef.current?.close();
+    if (swipeDirtyRef.current) {
+      swipeDirtyRef.current = false;
+      swipeContainerRef.current?.reset();
+    } else {
+      swipeContainerRef.current?.close();
+    }
     setIsSwipeOpen(false);
   }, [isMenuTarget]);
 
   const closeSwipeable = useCallback(() => {
-    swipeableRef.current?.close();
-    groupedSwipeableRef.current?.close();
+    swipeContainerRef.current?.close();
     setIsSwipeOpen(false);
   }, []);
 
   const closeOtherOpenSwipeable = useCallback(() => {
-    const currentSwipeable = isGroupedLayout
-      ? groupedSwipeableRef.current
-      : swipeableRef.current;
+    const currentSwipeable = swipeContainerRef.current;
 
     if (openTodoSwipeable && openTodoSwipeable !== currentSwipeable) {
       openTodoSwipeable.close();
@@ -638,7 +719,7 @@ function TodoRowComponent({
     }
 
     return false;
-  }, [isGroupedLayout]);
+  }, []);
 
   const toggleSelection = useCallback(() => {
     if (isPendingDelete || isCompletionFeedback) {
@@ -704,6 +785,11 @@ function TodoRowComponent({
   }, [closeSwipeable, isPendingDelete, item.id, onDelete]);
 
   const handleTodoPress = useCallback(() => {
+    if (suppressNextPressRef.current) {
+      suppressNextPressRef.current = false;
+      return;
+    }
+
     const initialField = pressedFieldRef.current;
     pressedFieldRef.current = 'title';
 
@@ -802,6 +888,7 @@ function TodoRowComponent({
 
     if (event.nativeEvent.state === State.BEGAN) {
       createFromSettingsLongPressActiveRef.current = false;
+      suppressNextPressRef.current = false;
       return;
     }
 
@@ -828,6 +915,8 @@ function TodoRowComponent({
       return;
     }
 
+    suppressNextPressRef.current = true;
+
     if (createHoldTarget) {
       createFromSettingsLongPressActiveRef.current = true;
       onCreateFromSettingsHoldStart?.();
@@ -847,50 +936,9 @@ function TodoRowComponent({
     priorityRailTheme,
   ]);
 
-  const handleSwipeableWillOpen = useCallback(
-    (direction: 'left' | 'right') => {
-      if (isPendingDelete) {
-        closeSwipeable();
-        return;
-      }
-
-      if (direction === 'right') {
-        return;
-      }
-
-      setIsSwipeOpen(true);
-      closeOtherOpenSwipeable();
-      triggerSubtleHaptic();
-    },
-    [closeOtherOpenSwipeable, closeSwipeable, isPendingDelete],
-  );
-
-  const handleSwipeableOpenStartDrag = useCallback((direction: 'left' | 'right') => {
-    if (isPendingDelete) {
-      return;
-    }
-
-    if (direction === 'right') {
-      openTodoMenu();
-      return;
-    }
-
-    closeOtherOpenSwipeable();
-  }, [closeOtherOpenSwipeable, isPendingDelete, openTodoMenu]);
-
-  const handleSwipeableOpen = useCallback(
-    (_direction: 'left' | 'right', swipeable: TodoSwipeController) => {
-      if (openTodoSwipeable && openTodoSwipeable !== swipeable) {
-        openTodoSwipeable.close();
-      }
-
-      openTodoSwipeable = swipeable;
-    },
-    [],
-  );
-
   const handleSwipeableClose = useCallback(
-    (_direction: 'left' | 'right', swipeable: TodoSwipeController) => {
+    (swipeable: TodoSwipeController) => {
+      swipeDirtyRef.current = false;
       if (openTodoSwipeable === swipeable) {
         openTodoSwipeable = null;
       }
@@ -900,221 +948,169 @@ function TodoRowComponent({
     [],
   );
 
-  const handleGroupedSwipeableClose = useCallback(
-    (swipeable: TodoSwipeController) => {
-      handleSwipeableClose('left', swipeable);
-    },
-    [handleSwipeableClose],
-  );
+  const handleSwipeableStart = useCallback(() => {
+    swipeDirtyRef.current = true;
+    closeOtherOpenSwipeable();
+  }, [closeOtherOpenSwipeable]);
 
-  const handleGroupedSwipeableOpen = useCallback(
+  const handleSwipeableOpen = useCallback(
     (swipeable: TodoSwipeController) => {
-      handleSwipeableWillOpen('left');
-      handleSwipeableOpen('left', swipeable);
+      if (isPendingDelete) {
+        closeSwipeable();
+        return;
+      }
+
+      swipeDirtyRef.current = true;
+      setIsSwipeOpen(true);
+      closeOtherOpenSwipeable();
+      triggerSubtleHaptic();
+
+      if (openTodoSwipeable && openTodoSwipeable !== swipeable) {
+        openTodoSwipeable.close();
+      }
+
+      openTodoSwipeable = swipeable;
     },
-    [handleSwipeableOpen, handleSwipeableWillOpen],
+    [closeOtherOpenSwipeable, closeSwipeable, isPendingDelete],
   );
 
   useEffect(
     () => () => {
-      if (
-        openTodoSwipeable === swipeableRef.current ||
-        openTodoSwipeable === groupedSwipeableRef.current
-      ) {
+      if (openTodoSwipeable === swipeContainerRef.current) {
         openTodoSwipeable = null;
       }
     },
     [],
   );
 
-  const renderLeftActions = useCallback(
-    (progress: SwipeActionAnimation) => {
-      if (isPendingDelete) {
-        return null;
-      }
+  const rowCardStyle = [
+    styles.row,
+    isGroupedLayout && styles.rowGrouped,
+    itemBackgroundTheme && !isVisuallyDone && !isPendingDelete && {
+      backgroundColor: itemBackgroundTheme.tint,
+      borderColor: itemBackgroundTheme.border,
+      shadowColor: itemBackgroundTheme.accent,
+    },
+    item.pinned && !isVisuallyDone && !isPendingDelete && (
+      isGroupedLayout ? styles.rowPinnedGrouped : styles.rowPinned
+    ),
+    isPendingDelete && styles.rowPendingDelete,
+    isHighlightedForMenu && (
+      isGroupedLayout ? styles.rowMenuTargetGrouped : styles.rowMenuTarget
+    ),
+    isHighlightedForEdit && (
+      isGroupedLayout ? styles.rowRecentlyEditedGrouped : styles.rowRecentlyEdited
+    ),
+    isHighlightedForSelection && (
+      isGroupedLayout ? styles.rowSelectedGrouped : styles.rowSelected
+    ),
+  ];
 
-      const trackRevealStyle = {
-        opacity: progress.interpolate({
-          inputRange: [0, 0.18, 1],
-          outputRange: [0, 1, 1],
-          extrapolate: 'clamp',
-        }),
-      };
-      const deleteRevealStyle = {
-        transform: [
-          {
-            translateX: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [-6, 0],
-              extrapolate: 'clamp',
-            }),
-          },
-          {
-            scale: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.96, 1],
-              extrapolate: 'clamp',
-            }),
-          },
-        ],
-      };
-      const doneRevealStyle = {
-        transform: [
-          {
-            translateX: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [-8, 0],
-              extrapolate: 'clamp',
-            }),
-          },
-          {
-            scale: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.96, 1],
-              extrapolate: 'clamp',
-            }),
-          },
-        ],
-      };
-
-      return (
+  const rowCardBody = (
+    <>
+      {showPriorityRail && priorityRailTheme ? (
         <View
           style={[
-            styles.swipeActionsRoot,
-            styles.swipeActionsRootLeft,
-            swipeActionInset > 0 && {
-              marginBottom: swipeActionInset,
-              marginTop: swipeActionInset,
-            },
+            styles.colorRail,
+            isGroupedLayout && styles.colorRailGrouped,
+            { backgroundColor: priorityRailTheme.accent },
+            isVisuallyDone && styles.colorRailDone,
           ]}
-        >
-          <Animated.View
-            style={[
-              styles.swipeActionsRow,
-              trackRevealStyle,
-            ]}
-          >
-          <Animated.View style={[styles.swipeActionSlot, deleteRevealStyle]}>
-            <GestureTouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Delete todo"
-              activeOpacity={0.84}
-              onPress={deleteTodoFromSwipe}
-              style={styles.swipeActionButton}
-            >
-              <Ionicons
-                color={SWIPE_DELETE}
-                name="trash-outline"
-                size={SWIPE_ACTION_ICON_SIZE}
-              />
-            </GestureTouchableOpacity>
-          </Animated.View>
-          <Animated.View style={[styles.swipeActionSlot, doneRevealStyle]}>
-            <GestureTouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel={isVisuallyDone ? 'Mark todo active' : 'Mark todo done'}
-              activeOpacity={0.84}
-              onPress={toggleDoneFromSwipe}
-              style={styles.swipeActionButton}
-            >
-              <Ionicons
-                color={SWIPE_DONE}
-                name={isVisuallyDone ? 'arrow-undo' : 'checkmark'}
-                size={SWIPE_ACTION_ICON_SIZE}
-              />
-            </GestureTouchableOpacity>
-          </Animated.View>
-          </Animated.View>
-        </View>
-      );
-    },
-    [
-      deleteTodoFromSwipe,
-      isPendingDelete,
-      item.done,
-      isVisuallyDone,
-      swipeActionInset,
-      toggleDoneFromSwipe,
-    ],
-  );
-
-  const renderRightActions = useCallback(
-    (progress: SwipeActionAnimation) => {
-      if (isPendingDelete) {
-        return null;
-      }
-
-      const trackRevealStyle = {
-        opacity: progress.interpolate({
-          inputRange: [0, 0.18, 1],
-          outputRange: [0, 1, 1],
-          extrapolate: 'clamp',
-        }),
-      };
-      const menuRevealStyle = {
-        transform: [
-          {
-            translateX: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [12, 0],
-              extrapolate: 'clamp',
-            }),
-          },
-          {
-            scale: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.9, 1],
-              extrapolate: 'clamp',
-            }),
-          },
-        ],
-      };
-
-      return (
+        />
+      ) : null}
+      <View
+        style={[
+          styles.textPressable,
+          isGroupedLayout && styles.textPressableGrouped,
+        ]}
+      >
         <View
           style={[
-            styles.swipeActionsRoot,
-            styles.swipeActionsRootRight,
-            swipeActionInset > 0 && {
-              marginBottom: swipeActionInset,
-              marginTop: swipeActionInset,
-            },
+            styles.contentColumn,
+            isGroupedLayout && styles.contentColumnGrouped,
           ]}
         >
-          <Animated.View
-            style={[
-              styles.swipeActionsRow,
-              styles.swipeActionsRowRight,
-              trackRevealStyle,
-            ]}
-          >
-          <Animated.View style={[styles.swipeActionSlot, menuRevealStyle]}>
-            <GestureTouchableOpacity
-              accessibilityRole="button"
-              accessibilityLabel="Open todo menu"
-              activeOpacity={0.84}
-              onPress={openTodoMenu}
-              style={styles.swipeActionButton}
+          {hasDisplayTitle ? (
+            <View style={styles.titleBlock}>
+              <Text
+                ellipsizeMode="tail"
+                numberOfLines={2}
+                style={[
+                  styles.text,
+                  isVisuallyDone && styles.textDone,
+                  isPendingDelete && styles.textPendingDelete,
+                ]}
+              >
+                {highlightedTitlePreview}
+              </Text>
+            </View>
+          ) : null}
+          {contentPreview ? (
+            <View
+              onStartShouldSetResponder={useStaticRowContainer ? undefined : markContentPressed}
+              style={styles.contentTouchTarget}
             >
-              <Ionicons
-                color={SWIPE_MENU}
-                name="menu"
-                size={SWIPE_ACTION_ICON_SIZE}
+              <TodoContentLinkText
+                ellipsizeMode="tail"
+                numberOfLines={1}
+                onOpenLinkOptions={openContentLinkOptions}
+                renderTextSegment={renderHighlightedContentSegment}
+                skipTrailingTruncatedLink={contentPreviewIsTruncated}
+                style={[
+                  styles.content,
+                  isVisuallyDone && styles.contentDone,
+                  isPendingDelete && styles.contentPendingDelete,
+                ]}
+                text={contentPreview}
               />
-            </GestureTouchableOpacity>
-          </Animated.View>
-          </Animated.View>
+            </View>
+          ) : null}
+          {isPendingDelete ? (
+            <Text style={styles.pendingDeleteText}>Deleting...</Text>
+          ) : (
+            <TodoMetaTags
+              createdAt={item.createdAt}
+              dateLabel={rawDateStatusLabel || undefined}
+              dateLabelAnchor={item.createdAt}
+              dateLabelDisplayMode={dateLabelDisplayMode}
+              dateStatusKey={dateStatusKey}
+              done={isVisuallyDone}
+              filterColors={filterColors}
+              listLabel={listStatusLabel || undefined}
+              pinned={item.pinned}
+              priorityLabel={
+                priorityStatusLabel && priorityStatusLabel !== 'None'
+                  ? priorityStatusLabel
+                  : undefined
+              }
+              reminderValues={item.filters.reminder}
+              showOverdueMetaTags={showOverdueMetaTags}
+              tagLabels={item.tags}
+              visibility={effectiveMetaTagVisibility}
+            />
+          )}
         </View>
-      );
-    },
-    [
-      isPendingDelete,
-      openTodoMenu,
-      swipeActionInset,
-    ],
+      </View>
+    </>
   );
 
-  const rowContent = (
+  const rowContent = useStaticRowContainer ? (
+    <View
+      accessible
+      accessibilityLabel={
+        isPendingDelete
+          ? `Deleting todo: ${item.text}`
+          : swipeDisabled
+            ? `Preset swipe mode: ${item.text}`
+            : selectMode
+              ? (isSelected ? `Deselect todo: ${item.text}` : `Select todo: ${item.text}`)
+              : `Open todo details: ${item.text}`
+      }
+      style={rowCardStyle}
+    >
+      {rowCardBody}
+    </View>
+  ) : (
     <LongPressGestureHandler
       enabled={!isPendingDelete && !swipeDisabled}
       minDurationMs={280}
@@ -1125,127 +1121,19 @@ function TodoRowComponent({
         onStartShouldSetResponderCapture={resetPressedField}
         style={styles.rowLongPressTarget}
       >
-        <GestureTouchableOpacity
+        <Pressable
           accessibilityRole="button"
           accessibilityLabel={
             isPendingDelete
               ? `Deleting todo: ${item.text}`
-              : swipeDisabled
-                ? `Preset swipe mode: ${item.text}`
-              : selectMode
-                ? (isSelected ? `Deselect todo: ${item.text}` : `Select todo: ${item.text}`)
-                : `Open todo details: ${item.text}`
+              : `Open todo details: ${item.text}`
           }
-          activeOpacity={1}
           disabled={isPendingDelete || swipeDisabled}
           onPress={handleTodoPress}
-          style={[
-            styles.row,
-            isGroupedLayout && styles.rowGrouped,
-            itemBackgroundTheme && !isVisuallyDone && !isPendingDelete && {
-              backgroundColor: itemBackgroundTheme.tint,
-              borderColor: itemBackgroundTheme.border,
-              shadowColor: itemBackgroundTheme.accent,
-            },
-            item.pinned && !isVisuallyDone && !isPendingDelete && (
-              isGroupedLayout ? styles.rowPinnedGrouped : styles.rowPinned
-            ),
-            isPendingDelete && styles.rowPendingDelete,
-            isHighlightedForMenu && (
-              isGroupedLayout ? styles.rowMenuTargetGrouped : styles.rowMenuTarget
-            ),
-            isHighlightedForEdit && (
-              isGroupedLayout ? styles.rowRecentlyEditedGrouped : styles.rowRecentlyEdited
-            ),
-            isHighlightedForSelection && (
-              isGroupedLayout ? styles.rowSelectedGrouped : styles.rowSelected
-            ),
-          ]}
+          style={rowCardStyle}
         >
-          {showPriorityRail && priorityRailTheme ? (
-            <View
-              style={[
-                styles.colorRail,
-                isGroupedLayout && styles.colorRailGrouped,
-                { backgroundColor: priorityRailTheme.accent },
-                isVisuallyDone && styles.colorRailDone,
-              ]}
-            />
-          ) : null}
-          <View
-            style={[
-              styles.textPressable,
-              isGroupedLayout && styles.textPressableGrouped,
-            ]}
-          >
-            <View
-              style={[
-                styles.contentColumn,
-                isGroupedLayout && styles.contentColumnGrouped,
-              ]}
-            >
-              {hasDisplayTitle ? (
-                <View style={styles.titleBlock}>
-                  <Text
-                    ellipsizeMode="tail"
-                    numberOfLines={2}
-                    style={[
-                      styles.text,
-                      isVisuallyDone && styles.textDone,
-                      isPendingDelete && styles.textPendingDelete,
-                    ]}
-                  >
-                    {highlightedTitlePreview}
-                  </Text>
-                </View>
-              ) : null}
-              {contentPreview ? (
-                <View
-                  onStartShouldSetResponder={markContentPressed}
-                  style={styles.contentTouchTarget}
-                >
-                  <TodoContentLinkText
-                    ellipsizeMode="tail"
-                    numberOfLines={1}
-                    onOpenLinkOptions={openContentLinkOptions}
-                    renderTextSegment={renderHighlightedContentSegment}
-                    skipTrailingTruncatedLink={contentPreviewIsTruncated}
-                    style={[
-                      styles.content,
-                      isVisuallyDone && styles.contentDone,
-                      isPendingDelete && styles.contentPendingDelete,
-                    ]}
-                    text={contentPreview}
-                  />
-                </View>
-              ) : null}
-              {isPendingDelete ? (
-                <Text style={styles.pendingDeleteText}>Deleting...</Text>
-              ) : (
-                <TodoMetaTags
-                  createdAt={item.createdAt}
-                  dateLabel={rawDateStatusLabel || undefined}
-                  dateLabelAnchor={item.createdAt}
-                  dateLabelDisplayMode={dateLabelDisplayMode}
-                  dateStatusKey={dateStatusKey}
-                  done={isVisuallyDone}
-                  filterColors={filterColors}
-                  listLabel={listStatusLabel || undefined}
-                  pinned={item.pinned}
-                  priorityLabel={
-                    priorityStatusLabel && priorityStatusLabel !== 'None'
-                      ? priorityStatusLabel
-                      : undefined
-                  }
-                  reminderValues={item.filters.reminder}
-                  showOverdueMetaTags={showOverdueMetaTags}
-                  tagLabels={item.tags}
-                  visibility={effectiveMetaTagVisibility}
-                />
-              )}
-            </View>
-          </View>
-        </GestureTouchableOpacity>
+          {rowCardBody}
+        </Pressable>
       </View>
     </LongPressGestureHandler>
   );
@@ -1283,68 +1171,34 @@ function TodoRowComponent({
             {rowContent}
           </View>
         </View>
-      ) : isGroupedLayout ? (
-        <GroupedTodoSwipeContainer
-          ref={groupedSwipeableRef}
+      ) : (
+        <TodoSwipeContainer
+          ref={swipeContainerRef}
           enabled={swipeEnabled}
           isDone={isVisuallyDone}
-          onClose={handleGroupedSwipeableClose}
+          isGroupedLayout={isGroupedLayout}
+          onClose={handleSwipeableClose}
           onDelete={deleteTodoFromSwipe}
           onDone={toggleDoneFromSwipe}
           onMenu={openTodoMenu}
-          onOpen={handleGroupedSwipeableOpen}
-          onStart={closeOtherOpenSwipeable}
+          onOpen={handleSwipeableOpen}
+          onStart={handleSwipeableStart}
         >
           <View
             style={[
               styles.swipeableChildren,
-              styles.swipeableChildrenGrouped,
+              isGroupedLayout && styles.swipeableChildrenGrouped,
               isHighlightedForSelection &&
+                isGroupedLayout &&
                 styles.swipeableChildrenGroupedSelected,
               isHighlightedForEdit &&
+                isGroupedLayout &&
                 styles.swipeableChildrenGroupedRecentlyEdited,
             ]}
           >
             {rowContent}
           </View>
-        </GroupedTodoSwipeContainer>
-      ) : (
-        <Swipeable
-          key={isMenuTarget ? `${item.id}-menu` : item.id}
-          ref={swipeableRef}
-          animationOptions={{ bounciness: 2, speed: 18 }}
-          childrenContainerStyle={[
-            styles.swipeableChildren,
-            isGroupedLayout && styles.swipeableChildrenGrouped,
-            isHighlightedForSelection &&
-              isGroupedLayout &&
-              styles.swipeableChildrenGroupedSelected,
-            isHighlightedForEdit &&
-              isGroupedLayout &&
-              styles.swipeableChildrenGroupedRecentlyEdited,
-          ]}
-          containerStyle={[
-            styles.swipeableContainer,
-            isGroupedLayout && styles.swipeableContainerGrouped,
-            { minHeight: fallbackRowHeight },
-          ]}
-          dragOffsetFromLeftEdge={SWIPE_DRAG_START_DISTANCE}
-          dragOffsetFromRightEdge={SWIPE_DRAG_START_DISTANCE}
-          enabled={swipeEnabled}
-          friction={1.35}
-          leftThreshold={LEFT_SWIPE_OPEN_DISTANCE}
-          onSwipeableClose={handleSwipeableClose}
-          onSwipeableOpen={handleSwipeableOpen}
-          onSwipeableOpenStartDrag={handleSwipeableOpenStartDrag}
-          onSwipeableWillOpen={handleSwipeableWillOpen}
-          overshootLeft={false}
-          overshootRight={false}
-          renderLeftActions={swipeEnabled ? renderLeftActions : undefined}
-          renderRightActions={swipeEnabled ? renderRightActions : undefined}
-          rightThreshold={RIGHT_SWIPE_OPEN_DISTANCE}
-        >
-          {rowContent}
-        </Swipeable>
+        </TodoSwipeContainer>
       )}
       {selectMode ? (
         <Pressable
@@ -1503,12 +1357,21 @@ const styles = StyleSheet.create({
     position: 'relative',
     width: '100%',
   },
+  lightweightSwipeContainerStandalone: {
+    borderRadius: ROW_BORDER_RADIUS,
+    minHeight: 56,
+  },
   lightweightSwipeSurface: {
     alignSelf: 'stretch',
     backgroundColor: THEME_CARD,
     minHeight: GROUPED_ROW_MIN_HEIGHT,
     overflow: 'hidden',
     width: '100%',
+  },
+  lightweightSwipeSurfaceStandalone: {
+    backgroundColor: 'transparent',
+    borderRadius: ROW_BORDER_RADIUS,
+    minHeight: 56,
   },
   lightweightSwipeActionsLeft: {
     alignItems: 'center',
@@ -1591,6 +1454,7 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   rowGrouped: {
+    alignSelf: 'stretch',
     backgroundColor: 'transparent',
     borderRadius: 0,
     borderWidth: 0,
@@ -1601,7 +1465,7 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     position: 'relative',
     shadowOpacity: 0,
-    width: 'auto',
+    width: undefined,
   },
   rowPendingDelete: {
     backgroundColor: '#F6F8FB',
@@ -1671,14 +1535,12 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   textPressable: {
-    alignSelf: 'flex-start',
-    flexBasis: Platform.OS === 'web' ? 'auto' : 0,
-    flexGrow: 1,
-    flexShrink: 1,
+    flex: 1,
     minWidth: 0,
   },
   textPressableGrouped: {
-    flexBasis: Platform.OS === 'web' ? 'auto' : 0,
+    flex: 1,
+    minWidth: 0,
   },
   contentColumn: {
     alignItems: 'stretch',

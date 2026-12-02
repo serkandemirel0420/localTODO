@@ -163,7 +163,7 @@ const CalendarMonthPane = React.memo(function CalendarMonthPane({
   );
 });
 
-export function SimpleCalendarModal({
+export const SimpleCalendarModal = React.memo(function SimpleCalendarModal({
   visible,
   value,
   onClose,
@@ -443,7 +443,7 @@ export function SimpleCalendarModal({
       </GestureHandlerRootView>
     </Modal>
   );
-}
+}, (prev, next) => !prev.visible && !next.visible);
 
 const styles = StyleSheet.create({
   root: {

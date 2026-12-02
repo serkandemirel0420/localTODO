@@ -29,7 +29,7 @@ export const TODO_GROUPED_ROW_ESTIMATE = 64;
 export const TODO_SECTION_HEADER_ESTIMATE = 52;
 export const TODO_SECTION_BODY_BOTTOM_PADDING = 12;
 export const TODO_ROW_DIVIDER_HEIGHT = StyleSheet.hairlineWidth;
-export const TODO_GROUPED_ROW_BATCH_SIZE = 8;
+export const TODO_GROUPED_ROW_BATCH_SIZE = 2;
 const TODO_CONTENT_ROW_ESTIMATE = 22;
 
 const NOT_SECTIONED_LABEL = 'Not Sectioned';
@@ -70,7 +70,6 @@ export type VisibleTodoListRow =
       type: 'sectionHeader';
     }
   | {
-      gapBefore: boolean;
       id: string;
       isLastBatch: boolean;
       sectionLabel: string;
@@ -79,6 +78,27 @@ export type VisibleTodoListRow =
       todos: Todo[];
       type: 'groupedTodoBatch';
     };
+
+export function createTodoSectionExpansionStore() {
+  let collapsed = new Set<string>();
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => collapsed,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    update(next: Set<string> | ((current: Set<string>) => Set<string>)) {
+      const updated = typeof next === 'function' ? next(collapsed) : next;
+      if (updated !== collapsed) {
+        collapsed = updated;
+        listeners.forEach((listener) => listener());
+      }
+    },
+  };
+}
+
+export type TodoSectionExpansionStore = ReturnType<typeof createTodoSectionExpansionStore>;
 
 type TodoGroup = {
   key: string;
@@ -220,91 +240,99 @@ const collectListGroupsForLabels = (
   return groups;
 };
 
-const shouldGapBeforeVisibleRow = (
-  previous: VisibleTodoListRow | null,
-): boolean => {
-  if (!previous) {
-    return false;
-  }
+type SectionHeaderRow = Extract<VisibleTodoListRow, { type: 'sectionHeader' }>;
+type GroupedTodoBatchRow = Extract<VisibleTodoListRow, { type: 'groupedTodoBatch' }>;
+type PreparedVisibleRow = Extract<VisibleTodoListRow, { type: 'todo' }> | {
+  type: 'section';
+  header: SectionHeaderRow;
+  collapsedHeader: SectionHeaderRow;
+  todos: Todo[];
+  batches?: GroupedTodoBatchRow[];
+};
 
-  if (previous.type === 'sectionHeader') {
-    return previous.isCollapsed || previous.count === 0;
-  }
+const preparedVisibleRows = new WeakMap<TodoListRow[], {
+  rows: PreparedVisibleRow[];
+  collapsed?: Set<string>;
+  visible?: VisibleTodoListRow[];
+}>();
 
-  if (previous.type === 'groupedTodoBatch' && !previous.isLastBatch) {
-    return false;
-  }
+// The section header owns its preceding gap. Only its task cells enter or leave
+// the list when the section is toggled, and batches can be reused when reopened.
+const prepareVisibleRows = (rows: TodoListRow[]): PreparedVisibleRow[] => (
+  rows.map((row, index) => {
+    const gapBefore = index > 0;
+    if (row.type === 'todo') {
+      return { ...row, gapBefore };
+    }
 
-  return true;
+    const header: SectionHeaderRow = {
+      count: row.count,
+      gapBefore,
+      id: row.id,
+      isCollapsed: false,
+      label: row.label,
+      type: 'sectionHeader',
+    };
+    return {
+      type: 'section',
+      header,
+      collapsedHeader: { ...header, isCollapsed: true },
+      todos: row.todos,
+    };
+  })
+);
+
+const createSectionBatches = (header: SectionHeaderRow, sectionTodos: Todo[]) => {
+  const batches: GroupedTodoBatchRow[] = [];
+  for (let start = 0; start < sectionTodos.length; start += TODO_GROUPED_ROW_BATCH_SIZE) {
+    const todos = sectionTodos.slice(start, start + TODO_GROUPED_ROW_BATCH_SIZE);
+    batches.push({
+      id: `${header.id}::batch:${start}`,
+      isLastBatch: start + todos.length === sectionTodos.length,
+      sectionLabel: header.label,
+      sectionStartIndex: start,
+      sectionTodoCount: sectionTodos.length,
+      todos,
+      type: 'groupedTodoBatch',
+    });
+  }
+  return batches;
 };
 
 export const flattenTodoListRows = (
   rows: TodoListRow[],
   collapsedGroupIds: Set<string>,
 ): VisibleTodoListRow[] => {
+  let prepared = preparedVisibleRows.get(rows);
+  if (!prepared) {
+    prepared = { rows: prepareVisibleRows(rows) };
+    preparedVisibleRows.set(rows, prepared);
+  }
+  if (prepared.visible && prepared.collapsed === collapsedGroupIds) {
+    return prepared.visible;
+  }
+
   const visible: VisibleTodoListRow[] = [];
-  let previous: VisibleTodoListRow | null = null;
-
-  rows.forEach((row) => {
+  for (const row of prepared.rows) {
     if (row.type === 'todo') {
-      const nextRow: VisibleTodoListRow = {
-        gapBefore: shouldGapBeforeVisibleRow(previous),
-        id: row.id,
-        todo: row.todo,
-        type: 'todo',
-      };
-      visible.push(nextRow);
-      previous = nextRow;
-      return;
+      visible.push(row);
+      continue;
     }
 
-    const isCollapsed = collapsedGroupIds.has(row.id);
-    if (shouldGapBeforeVisibleRow(previous)) {
-      visible.push({
-        id: `before:${row.id}`,
-        type: 'sectionGap',
-      });
+    if (collapsedGroupIds.has(row.header.id)) {
+      visible.push(row.collapsedHeader);
+      continue;
     }
 
-    const sectionHeader: VisibleTodoListRow = {
-      count: row.count,
-      gapBefore: false,
-      id: row.id,
-      isCollapsed,
-      label: row.label,
-      type: 'sectionHeader',
-    };
-    visible.push(sectionHeader);
-    previous = sectionHeader;
-
-    if (isCollapsed) {
-      return;
+    visible.push(row.header);
+    row.batches ??= createSectionBatches(row.header, row.todos);
+    for (const batch of row.batches) {
+      visible.push(batch);
     }
+  }
 
-    for (
-      let startIndex = 0;
-      startIndex < row.todos.length;
-      startIndex += TODO_GROUPED_ROW_BATCH_SIZE
-    ) {
-      const todos = row.todos.slice(
-        startIndex,
-        startIndex + TODO_GROUPED_ROW_BATCH_SIZE,
-      );
-      const groupedBatch: VisibleTodoListRow = {
-        gapBefore: shouldGapBeforeVisibleRow(previous),
-        id: `${row.id}::batch:${startIndex}`,
-        isLastBatch: startIndex + todos.length === row.todos.length,
-        sectionLabel: row.label,
-        sectionStartIndex: startIndex,
-        sectionTodoCount: row.todos.length,
-        todos,
-        type: 'groupedTodoBatch',
-      };
-      visible.push(groupedBatch);
-      previous = groupedBatch;
-    }
-  });
-
+  prepared.collapsed = collapsedGroupIds;
+  prepared.visible = visible;
   return visible;
 };
 
@@ -520,6 +548,87 @@ export const createTodoSortComparator = (
   };
 };
 
+const buildListGroupLookup = (
+  orderedListLabels: string[],
+  listMenuTree: StoredListMenuNode[],
+) => {
+  const rankByLabel = new Map<string, number>();
+  orderedListLabels.forEach((label, index) => {
+    if (!rankByLabel.has(label)) {
+      rankByLabel.set(label, index);
+    }
+  });
+  const fallbackRank = orderedListLabels.length + 1;
+  const getRank = (label: string) => rankByLabel.get(label) ?? fallbackRank;
+  const groupByLowerLabel = new Map<string, TodoGroup>();
+
+  for (const parent of listMenuTree) {
+    const parentLower = parent.label.toLocaleLowerCase();
+    if (!groupByLowerLabel.has(parentLower)) {
+      groupByLowerLabel.set(
+        parentLower,
+        parent.children?.length
+          ? {
+            key: `${parent.label}::${NOT_SECTIONED_LABEL}`,
+            label: parent.label,
+            rank: getRank(parent.label),
+          }
+          : {
+            key: parent.label,
+            label: parent.label,
+            rank: getRank(parent.label),
+          },
+      );
+    }
+
+    parent.children?.forEach((child) => {
+      const childLower = child.label.toLocaleLowerCase();
+      if (!groupByLowerLabel.has(childLower)) {
+        groupByLowerLabel.set(childLower, {
+          key: child.label,
+          label: child.label,
+          rank: getRank(child.label),
+        });
+      }
+    });
+  }
+
+  const noListGroup: TodoGroup = {
+    key: 'No list',
+    label: 'No list',
+    rank: getRank('No list'),
+  };
+
+  return (todo: Todo): TodoGroup[] => {
+    if (todo.filters.list.length === 0) {
+      return [noListGroup];
+    }
+
+    const groups: TodoGroup[] = [];
+    const seenKeys = todo.filters.list.length > 1 ? new Set<string>() : null;
+
+    for (let index = 0; index < todo.filters.list.length; index += 1) {
+      const label = todo.filters.list[index];
+      const group = groupByLowerLabel.get(label.toLocaleLowerCase()) ?? {
+        key: label,
+        label,
+        rank: getRank(label),
+      };
+
+      if (seenKeys) {
+        if (seenKeys.has(group.key)) {
+          continue;
+        }
+        seenKeys.add(group.key);
+      }
+
+      groups.push(group);
+    }
+
+    return groups.length > 0 ? groups : [noListGroup];
+  };
+};
+
 const getTodoListGroupLabels = (
   todo: Todo,
   orderedListLabels: string[],
@@ -692,15 +801,23 @@ const buildGroupedSectionRows = (
     ).forEach(ensureGroup);
   }
 
+  const listGroupLookup = groupMode === 'list'
+    ? buildListGroupLookup(orderedListLabels, listMenuTree)
+    : null;
+
   todos.forEach((todo, todoIndex) => {
-    getTodoGroups(
-      todo,
-      groupMode,
-      orderedListLabels,
-      listMenuTree,
-      dateLabelDisplayMode,
-      now,
-    ).forEach((group) => {
+    const todoGroups = listGroupLookup
+      ? listGroupLookup(todo)
+      : getTodoGroups(
+        todo,
+        groupMode,
+        orderedListLabels,
+        listMenuTree,
+        dateLabelDisplayMode,
+        now,
+      );
+
+    todoGroups.forEach((group) => {
       const existingGroup = groups.get(group.key);
 
       if (existingGroup) {

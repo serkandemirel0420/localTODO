@@ -1,4 +1,4 @@
-import { startOfDay, toISODateString } from './dates';
+import { formatShortMonthDayDate, startOfDay, toISODateString } from './dates';
 import { type FilterColorKey } from './filterColors';
 
 export type MetaTagKey = 'createdAt' | 'date' | 'list' | 'priority' | 'tags';
@@ -62,13 +62,19 @@ export const metaTagVisibilityEqual = (
 export const applyHiddenMetaTagKinds = (
   visibility: MetaTagVisibility,
   hiddenKinds: readonly HiddenMetaTagKind[],
-): MetaTagVisibility => ({
-  createdAt: visibility.createdAt && !hiddenKinds.includes('created'),
-  date: visibility.date && !hiddenKinds.includes('date'),
-  list: visibility.list && !hiddenKinds.includes('list'),
-  priority: visibility.priority && !hiddenKinds.includes('priority'),
-  tags: visibility.tags,
-});
+): MetaTagVisibility => {
+  if (hiddenKinds.length === 0) {
+    return visibility;
+  }
+
+  return {
+    createdAt: visibility.createdAt && !hiddenKinds.includes('created'),
+    date: visibility.date && !hiddenKinds.includes('date'),
+    list: visibility.list && !hiddenKinds.includes('list'),
+    priority: visibility.priority && !hiddenKinds.includes('priority'),
+    tags: visibility.tags,
+  };
+};
 
 export const formatMetaTagVisibilitySummary = (visibility: MetaTagVisibility) => {
   const enabledLabels = META_TAG_KEYS
@@ -86,24 +92,47 @@ export const formatMetaTagVisibilitySummary = (visibility: MetaTagVisibility) =>
   return `${enabledLabels.length} shown`;
 };
 
-export const formatCreatedAtMetaLabel = (createdAt: number) => {
-  const createdDate = startOfDay(new Date(createdAt));
-  const today = startOfDay(new Date());
+let cachedCreatedAtTodayStartMs = 0;
+let cachedCreatedAtTomorrowStartMs = 0;
+let cachedCreatedAtYesterdayStartMs = 0;
+
+const getCreatedAtDayBounds = () => {
+  const nowMs = Date.now();
+  if (nowMs >= cachedCreatedAtTodayStartMs && nowMs < cachedCreatedAtTomorrowStartMs) {
+    return {
+      todayStartMs: cachedCreatedAtTodayStartMs,
+      yesterdayStartMs: cachedCreatedAtYesterdayStartMs,
+    };
+  }
+
+  const today = startOfDay(new Date(nowMs));
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
   const yesterday = new Date(today);
   yesterday.setDate(yesterday.getDate() - 1);
 
-  if (createdDate.getTime() === today.getTime()) {
+  cachedCreatedAtTodayStartMs = today.getTime();
+  cachedCreatedAtTomorrowStartMs = tomorrow.getTime();
+  cachedCreatedAtYesterdayStartMs = yesterday.getTime();
+
+  return {
+    todayStartMs: cachedCreatedAtTodayStartMs,
+    yesterdayStartMs: cachedCreatedAtYesterdayStartMs,
+  };
+};
+
+export const formatCreatedAtMetaLabel = (createdAt: number) => {
+  const { todayStartMs, yesterdayStartMs } = getCreatedAtDayBounds();
+
+  if (createdAt >= todayStartMs && createdAt < cachedCreatedAtTomorrowStartMs) {
     return 'Created today';
   }
 
-  if (createdDate.getTime() === startOfDay(yesterday).getTime()) {
+  if (createdAt >= yesterdayStartMs && createdAt < todayStartMs) {
     return 'Created yesterday';
   }
 
-  return `Created ${createdDate.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  })}`;
+  return `Created ${formatShortMonthDayDate(new Date(createdAt))}`;
 };
 
 export const getCreatedAtMetaLookupValue = (createdAt: number) =>

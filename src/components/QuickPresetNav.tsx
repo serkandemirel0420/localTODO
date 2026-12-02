@@ -2,6 +2,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import React from 'react';
 import {
   type GestureResponderEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -40,13 +41,8 @@ type QuickPresetNavProps = {
   isSearchTab: boolean;
   items: QuickPresetNavItem[];
   onLongPressSlot: (slotNumber: number) => void;
-  onPressItem: (
-    item: QuickPresetNavItem,
-    event: GestureResponderEvent,
-    phase: 'press' | 'pressIn',
-  ) => void;
+  onPressItem: (item: QuickPresetNavItem, event: GestureResponderEvent) => void;
   onReleaseSlot: (slotNumber: number) => void;
-  pressDelayMs: number;
   selectedBackgroundColor: string;
 };
 
@@ -71,7 +67,6 @@ export function QuickPresetNav({
   onLongPressSlot,
   onPressItem,
   onReleaseSlot,
-  pressDelayMs,
   selectedBackgroundColor,
 }: QuickPresetNavProps) {
   const scrollRef = React.useRef<ScrollView | null>(null);
@@ -166,6 +161,11 @@ export function QuickPresetNav({
             const iconColor = item.preset
               ? item.color ?? (selected ? accentColor : inactiveColor)
               : emptyColor;
+            const itemStyle = [
+              styles.item,
+              selected && { backgroundColor: selectedBackgroundColor },
+              !item.preset && styles.itemEmpty,
+            ];
 
             return (
               <Pressable
@@ -183,21 +183,14 @@ export function QuickPresetNav({
                 accessibilityState={{ disabled: !item.preset, selected }}
                 disabled={!item.preset}
                 key={item.id}
-                unstable_pressDelay={pressDelayMs}
                 onLongPress={() => {
                   if (item.preset) {
                     onLongPressSlot(item.slotNumber);
                   }
                 }}
-                onPress={(event) => onPressItem(item, event, 'press')}
-                onPressIn={(event) => onPressItem(item, event, 'pressIn')}
+                onPress={(event) => onPressItem(item, event)}
                 onPressOut={() => onReleaseSlot(item.slotNumber)}
-                style={({ pressed }) => [
-                  styles.item,
-                  selected && { backgroundColor: selectedBackgroundColor },
-                  !item.preset && styles.itemEmpty,
-                  pressed && styles.itemPressed,
-                ]}
+                style={Platform.OS === 'android' ? itemStyle : ({ pressed }) => [itemStyle, pressed && styles.itemPressed]}
               >
                 <MaterialCommunityIcons
                   color={iconColor}

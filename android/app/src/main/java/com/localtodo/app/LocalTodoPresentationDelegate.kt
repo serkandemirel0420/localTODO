@@ -5,43 +5,41 @@ import android.service.notification.StatusBarNotification
 import expo.modules.notifications.notifications.model.Notification
 import expo.modules.notifications.notifications.model.NotificationBehaviorRecord
 import expo.modules.notifications.service.delegates.ExpoPresentationDelegate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.util.Date
 
 /** Keep receipt, tray readback, and tap response tied to the same history entry. */
 class LocalTodoPresentationDelegate(context: Context) : ExpoPresentationDelegate(context) {
-  private val originKey = "localtodo.notification-origin"
-  private val appContext = context.applicationContext
-
-  override suspend fun createNotification(notification: Notification, notificationBehavior: NotificationBehaviorRecord?): android.app.Notification {
-    val built = super.createNotification(notification, notificationBehavior)
-    val identifier = notification.notificationRequest.identifier
-    val routine = RoutineNotificationPolicy.isRoutine(identifier) || identifier.startsWith("local-todo:routine-preview:")
-    val presented = if ((routine || identifier.startsWith("local-todo:todo-alarm:")) &&
-      !RoutineNotificationSettings.showContent(appContext, routine)) {
-      val text = if (routine) RoutineNotificationSettings.text(appContext) else "Reminder"
-      listOf(
-        android.app.Notification.EXTRA_BIG_TEXT,
-        android.app.Notification.EXTRA_TITLE_BIG,
-        android.app.Notification.EXTRA_SUMMARY_TEXT,
-        android.app.Notification.EXTRA_TEXT_LINES,
-        android.app.Notification.EXTRA_TEMPLATE,
-      ).forEach { built.extras.remove(it) }
-      android.app.Notification.Builder.recoverBuilder(appContext, built)
-        .setContentTitle(text)
-        .setContentText(null)
-        .setStyle(null)
-        .setTicker(text)
-        .build()
-    } else {
-      built
+  override fun presentNotification(notification: Notification, behavior: NotificationBehaviorRecord?) {
+    val request = notification.notificationRequest
+    val group = ReminderGroup.fromTag(request.identifier)
+    if (group == null || behavior?.shouldPresentAlert == false) {
+      super.presentNotification(notification, behavior)
+      return
     }
-    presented.extras.putLong(originKey, notification.originDate.time)
-    return presented
+    CoroutineScope(Dispatchers.IO).launch {
+      val child = ReminderTray.style(context, createNotification(notification, behavior), group).build()
+      child.extras.putLong(ReminderTray.ORIGIN, notification.originDate.time)
+      ReminderTray.post(context, request.identifier, getNotifyId(request), child, group)
+    }
+  }
+
+  override fun dismissNotifications(identifiers: Collection<String>) {
+    super.dismissNotifications(identifiers)
+    ReminderTray.removeEmptySummaries(context)
+  }
+
+  override fun getAllPresentedNotifications(): Collection<Notification> {
+    ReminderTray.removeEmptySummaries(context)
+    return super.getAllPresentedNotifications()
   }
 
   override fun getNotification(statusBarNotification: StatusBarNotification): Notification? {
+    if (statusBarNotification.notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0) return null
     val notification = super.getNotification(statusBarNotification) ?: return null
-    val origin = statusBarNotification.notification.extras.getLong(originKey, notification.originDate.time)
+    val origin = statusBarNotification.notification.extras.getLong(ReminderTray.ORIGIN, notification.originDate.time)
     return Notification(notification.notificationRequest, Date(origin))
   }
 }

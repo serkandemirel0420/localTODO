@@ -3,6 +3,7 @@ package com.localtodo.app
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -23,6 +24,15 @@ class MainActivity : ReactActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+  }
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_SPACE && event.repeatCount > 0) {
+      val inputId = currentFocus?.getTag(com.facebook.react.R.id.view_tag_native_id)
+      // A held physical Space must only count once in the Quick Menu shortcut fields.
+      if (inputId == "quick-menu-title" || inputId == "quick-menu-search") return true
+    }
+    return super.dispatchKeyEvent(event)
   }
 
   /**

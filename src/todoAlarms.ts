@@ -227,6 +227,11 @@ export const sendRoutineToggleNotification = (todo: Todo, enabled: boolean): Pro
 const getTodoAlarmIdentifier = (todoId: string) =>
   `${TODO_ALARM_IDENTIFIER_PREFIX}${todoId}`;
 
+export const isRoutineAlarmIdentifier = (identifier: string) => (
+  identifier.startsWith('local-todo:routine-preview:') ||
+  (identifier.startsWith(TODO_ALARM_IDENTIFIER_PREFIX) && identifier.includes(HABIT_ALARM_IDENTIFIER_PART))
+);
+
 const getHabitAlarmIdentifier = (todoId: string, intervalKey: number | string) =>
   `${getTodoAlarmIdentifier(todoId)}${HABIT_ALARM_IDENTIFIER_PART}${intervalKey}`;
 
@@ -248,8 +253,8 @@ const getTodoAlarmRequestTodoId = (
   }
 
   const { data } = request.content;
-  const todoId = typeof data.todoId === 'string' ? data.todoId.trim() : '';
-  if (data.type === 'todo-reminder' && todoId) {
+  const todoId = typeof data?.todoId === 'string' ? data.todoId.trim() : '';
+  if (data?.type === 'todo-reminder' && todoId) {
     return todoId;
   }
 
@@ -281,8 +286,7 @@ const getTodoAlarmNotificationLogEntry = (
     ? notification.date
     : Date.now();
   const requestIdentifier = request.identifier || getTodoAlarmIdentifier(todoId);
-  const isRoutine = requestIdentifier.includes(HABIT_ALARM_IDENTIFIER_PART) ||
-    requestIdentifier.startsWith('local-todo:routine-preview:');
+  const isRoutine = isRoutineAlarmIdentifier(requestIdentifier);
   const showContent = isRoutine ? notificationContentVisibility.routine : notificationContentVisibility.item;
 
   return {

@@ -19,8 +19,10 @@ import java.util.TimeZone
 
 /** Native background delivery smoke test; no activity or React Native JS is started. */
 class RoutineNotificationInstrumentation : Instrumentation() {
+  private var trayOnly = false
   private var textOnly = false
   override fun onCreate(arguments: Bundle?) {
+    trayOnly = arguments?.getString("trayOnly") == "true"
     textOnly = arguments?.getString("routineTextOnly") == "true"
     super.onCreate(arguments)
     start()
@@ -30,7 +32,7 @@ class RoutineNotificationInstrumentation : Instrumentation() {
     val context = targetContext
     RoutineNotificationSettings.save(context, false, false)
     RoutineNotificationSettings.saveContentVisibility(context, false, false)
-    fun checkText(name: String, identifier: String, label: String, expected: String, hiddenBody: Boolean) {
+    fun checkText(name: String, identifier: String, label: String, expected: String, hiddenBody: Boolean, routine: Boolean) {
       RoutineNotificationSettings.saveText(context, label)
       ids.add(identifier)
       val request = NotificationRequest(identifier,
@@ -39,25 +41,76 @@ class RoutineNotificationInstrumentation : Instrumentation() {
       )
       NotificationsService.present(context, Notification(request))
       Thread.sleep(1500)
-      val extras = manager.activeNotifications.single { it.tag == identifier }.notification.extras
+      val posted = manager.activeNotifications.single { it.tag == identifier }.notification
+      val icon = if (routine) R.drawable.ic_notification_routine else R.drawable.ic_notification_reminder
+      val color = if (routine) "#3B6EF6" else "#E8AD18"
+      check(posted.smallIcon.resId == icon) { "$name showed the wrong icon" }
+      check(posted.color == android.graphics.Color.parseColor(color)) { "$name showed the wrong accent" }
+      val key = if (routine) "localtodo.routines" else "localtodo.reminders"
+      check(posted.group == key && posted.getLargeIcon() != null) { "$name missing tray group or badge" }
+      val summary = manager.activeNotifications.single { it.tag == key }.notification
+      check(summary.group == key && summary.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0)
+      val delegate = LocalTodoPresentationDelegate(context)
+      val presented = delegate.getAllPresentedNotifications()
+      check(presented.any { it.notificationRequest.identifier == identifier })
+      check(presented.none { it.notificationRequest.identifier.contains("foreign_notifications") &&
+        it.notificationRequest.identifier.contains(key) }) { "Group summary leaked into history" }
+      val extras = posted.extras
       check(extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() == expected) { "$name title was not masked" }
       if (hiddenBody) {
         check(extras.getCharSequence(android.app.Notification.EXTRA_TEXT).isNullOrEmpty()) { "$name exposed notes" }
         check(extras.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT).isNullOrEmpty()) { "$name exposed expanded notes" }
       } else check(extras.getCharSequence(android.app.Notification.EXTRA_TEXT)?.toString() == "Private notes")
-      manager.cancel(identifier, 0)
+      delegate.dismissNotifications(listOf(identifier))
     }
-    checkText("default", "local-todo:todo-alarm:qa-text-default:habit:1d", "", "Routine", true)
-    checkText("custom", "local-todo:todo-alarm:qa-text-custom:habit:1d", "Check in", "Check in", true)
-    checkText("preview", "local-todo:routine-preview:qa-text-preview", "Check in", "Check in", true)
-    checkText("normal", "local-todo:todo-alarm:qa-text-normal", "Check in", "Reminder", true)
+    checkText("default", "local-todo:todo-alarm:qa-text-default:habit:1d", "", "Routine", true, routine = true)
+    checkText("custom", "local-todo:todo-alarm:qa-text-custom:habit:1d", "Check in", "Check in", true, routine = true)
+    checkText("preview", "local-todo:routine-preview:qa-text-preview", "Check in", "Check in", true, routine = true)
+    checkText("normal", "local-todo:todo-alarm:qa-text-normal", "Check in", "Reminder", true, routine = false)
     RoutineNotificationSettings.saveContentVisibility(context, true, false)
-    checkText("visible routine", "local-todo:todo-alarm:qa-visible:habit:1d", "Check in", "Private title", false)
-    checkText("still hidden item", "local-todo:todo-alarm:qa-hidden", "Check in", "Reminder", true)
+    checkText("visible routine", "local-todo:todo-alarm:qa-visible:habit:1d", "Check in", "Private title", false, routine = true)
+    checkText("still hidden item", "local-todo:todo-alarm:qa-hidden", "Check in", "Reminder", true, routine = false)
     RoutineNotificationSettings.saveContentVisibility(context, false, true)
-    checkText("visible item", "local-todo:todo-alarm:qa-visible-item", "Check in", "Private title", false)
-    checkText("still hidden routine", "local-todo:todo-alarm:qa-hidden-routine:habit:1d", "Check in", "Check in", true)
+    checkText("visible item", "local-todo:todo-alarm:qa-visible-item", "Check in", "Private title", false, routine = false)
+    checkText("still hidden routine", "local-todo:todo-alarm:qa-hidden-routine:habit:1d", "Check in", "Check in", true, routine = true)
     RoutineNotificationSettings.saveContentVisibility(context, false, false)
+  }
+
+  // Exercise Samsung's actual presentation pipeline without changing user settings or scheduling alarms.
+  private fun verifyTrayGroups(manager: NotificationManager): String {
+    val context = targetContext
+    val delegate = LocalTodoPresentationDelegate(context)
+    val nonce = System.currentTimeMillis()
+    val routine = "local-todo:routine-preview:tray-test-$nonce"
+    val reminder = "local-todo:todo-alarm:tray-test-$nonce"
+    val expected = mapOf(routine to "localtodo.routines", reminder to "localtodo.reminders")
+    try {
+      expected.keys.forEach { id ->
+        val request = NotificationRequest(id, NotificationContent.Builder().setTitle("Notification test").build(),
+          DateTrigger("todo-alarms", System.currentTimeMillis() + 60000))
+        NotificationsService.present(context, Notification(request))
+      }
+      Thread.sleep(6500) // Allow the system's delayed automatic grouping to settle.
+      val active = manager.activeNotifications
+      val children = expected.map { (tag, group) ->
+        val child = active.single { it.tag == tag }
+        val summary = active.single { it.tag == group }
+        check(child.notification.group == group && child.groupKey == summary.groupKey &&
+          child.groupKey.endsWith("|g:$group")) { "Unexpected effective group: ${child.groupKey}" }
+        check(child.notification.getLargeIcon() != null && summary.notification.getLargeIcon() != null)
+        child.notification
+      }
+      check(children[0].smallIcon.resId != children[1].smallIcon.resId && children[0].color != children[1].color)
+      delegate.dismissNotifications(listOf(reminder))
+      Thread.sleep(800)
+      check(manager.activeNotifications.none { it.tag == reminder })
+      check(manager.activeNotifications.any { it.tag == routine })
+      return "PASS: Samsung-compatible tray groups, summaries, badges, separate colors and independent dismissal."
+    } finally {
+      delegate.dismissNotifications(expected.keys)
+      Thread.sleep(400)
+      ReminderTray.removeEmptySummaries(context)
+    }
   }
 
   private fun verifyReliableScheduling(ids: MutableList<String>, manager: NotificationManager) {
@@ -154,6 +207,13 @@ class RoutineNotificationInstrumentation : Instrumentation() {
   override fun onStart() {
     val context = targetContext
     val manager = context.getSystemService(NotificationManager::class.java)
+    if (trayOnly) {
+      val result = runCatching { verifyTrayGroups(manager) }
+      finish(if (result.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply {
+        putString("stream", result.getOrElse { "FAIL: ${it.stackTraceToString()}" } + "\n")
+      })
+      return
+    }
     val originalZone = TimeZone.getDefault()
     val originalPaused = RoutineNotificationSettings.paused(context)
     val originalQuiet = RoutineNotificationSettings.quiet(context)

@@ -28,6 +28,7 @@ import { createRoutineLogTapGate } from './src/routineLogTapGate';
 import { useRememberedScroll } from './src/useRememberedScroll';
 import { normalizeRoutineNotificationText } from './src/routineNotificationText';
 import { reuseVisibleRows } from './src/reuseVisibleRows';
+import { createQuickMenuShortcut } from './src/quickMenuShortcut';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { makeRedirectUri, TokenResponse } from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
@@ -74,6 +75,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  type TextInputKeyPressEvent,
   useWindowDimensions,
   View,
   type ViewStyle,
@@ -111,7 +113,7 @@ import {
   TodoContentLinkText,
 } from './src/components/TodoContentLinkText';
 import { TodoMetaTags } from './src/components/TodoMetaTags';
-import { TodoRow } from './src/components/TodoRow';
+import { resetOpenTodoRowSwipe, TodoRow } from './src/components/TodoRow';
 
 import {
   CUSTOM_DATE_LABEL,
@@ -316,6 +318,7 @@ import {
   setNotificationContentVisibility,
   syncTodoAlarm,
   sendRoutineToggleNotification,
+  isRoutineAlarmIdentifier,
 } from './src/todoAlarms';
 import {
   decodeTodoReminder,
@@ -2864,62 +2867,15 @@ const getCreateCommandCreationItem = (
   };
 };
 
-const getInsertedSpaceIndex = (previousText: string, nextText: string): number | null => {
-  if (nextText.length !== previousText.length + 1) {
-    return null;
-  }
-
-  let insertedSpaceIndex: number | null = null;
-  for (let index = 0; index < nextText.length; index += 1) {
-    if (
-      nextText[index] === ' '
-      && nextText.slice(0, index) === previousText.slice(0, index)
-      && nextText.slice(index + 1) === previousText.slice(index)
-    ) {
-      insertedSpaceIndex = index;
-    }
-  }
-
-  return insertedSpaceIndex;
-};
-
-const getDoubleSpaceCommandCursorPosition = (
-  previousText: string,
-  nextText: string,
-): number | null => {
-  const insertedSpaceIndex = getInsertedSpaceIndex(previousText, nextText);
-  if (
-    insertedSpaceIndex !== null
-    && insertedSpaceIndex > 0
-    && previousText[insertedSpaceIndex - 1] === ' '
-  ) {
-    return insertedSpaceIndex;
-  }
-
-  if (nextText.length !== previousText.length + 1) {
-    return null;
-  }
-
-  // Some mobile keyboards replace the two spaces with ". " before onChangeText fires.
-  for (let cursorPosition = 1; cursorPosition < nextText.length; cursorPosition += 1) {
-    const autoPeriodIndex = cursorPosition - 1;
-    if (
-      previousText[autoPeriodIndex] === ' '
-      && nextText[autoPeriodIndex] === '.'
-      && nextText[cursorPosition] === ' '
-      && nextText.slice(0, autoPeriodIndex) === previousText.slice(0, autoPeriodIndex)
-      && nextText.slice(cursorPosition + 1) === previousText.slice(cursorPosition)
-    ) {
-      return cursorPosition;
-    }
-  }
-
-  return null;
-};
-
 const CREATE_DRAWER_NO_LIST_PICKER_VALUE = '__create_drawer_no_list__';
 const CREATE_DRAWER_NO_LIST_LABEL = '--';
 const CREATE_DRAWER_DATE_PICKER_MENU_ITEMS = DATE_PICKER_MENU_ITEMS;
+
+const ignoreRepeatedSpaceKey = (event: TextInputKeyPressEvent) => {
+  if (event.nativeEvent.key === ' ' && 'repeat' in event.nativeEvent && event.nativeEvent.repeat) {
+    event.preventDefault();
+  }
+};
 
 const LIST_SUBSECTION_NOT_SECTIONED_LABEL = 'Not Sectioned';
 const CREATE_SECTION_DEFAULT_REPEAT: RepeatPreset = 'daily';
@@ -3317,12 +3273,12 @@ const formatNotificationLogTime = (value: number) =>
 
 type NotificationLogSwipeRowProps = {
   entry: NotificationLogEntry;
-  reminderKind: 'daily' | 'one-time' | 'other';
+  sectionKey: NotificationLogSectionKey;
   onDelete: () => void;
   onPress: () => void;
 };
 
-type NotificationLogSectionKey = 'habits' | 'repeating' | 'normal';
+type NotificationLogSectionKey = 'routines' | 'reminders';
 
 type NotificationLogListRow =
   | {
@@ -3335,6 +3291,7 @@ type NotificationLogListRow =
     }
   | {
       entry: NotificationLogEntry;
+      sectionKey: NotificationLogSectionKey;
       id: string;
       type: 'entry';
     };
@@ -3343,41 +3300,35 @@ const NOTIFICATION_LOG_SECTIONS: Array<{
   key: NotificationLogSectionKey;
   label: string;
 }> = [
-  { key: 'normal', label: 'Normal history' },
-  { key: 'habits', label: 'Routine history' },
-  { key: 'repeating', label: 'Repeating history' },
+  { key: 'reminders', label: 'Reminders' },
+  { key: 'routines', label: 'Routines' },
 ];
-
-const REPEATING_NOTIFICATION_SUBTITLE_PATTERN = /\((Daily|Weekly|Monthly|Yearly)\)$/i;
 
 const getNotificationLogSectionKey = (
   entry: NotificationLogEntry,
   linkedTodo: Todo | null,
 ): NotificationLogSectionKey => {
-  if (
-    entry.requestIdentifier.includes(':habit:') ||
-    entry.subtitle.toLocaleLowerCase().startsWith('every ')
-  ) {
-    return 'habits';
+  if (isRoutineAlarmIdentifier(entry.requestIdentifier) || /^every /i.test(entry.subtitle)) {
+    return 'routines';
   }
-
-  if (REPEATING_NOTIFICATION_SUBTITLE_PATTERN.test(entry.subtitle)) {
-    return 'repeating';
+  if (entry.requestIdentifier.startsWith('local-todo:todo-alarm:') || entry.subtitle) {
+    return 'reminders';
   }
-
-  const reminder = linkedTodo
-    ? decodeTodoReminder(linkedTodo.filters.reminder)
-    : null;
-  if (reminder?.habitHours) {
-    return 'habits';
-  }
-
-  return reminder && reminder.repeat !== 'none' ? 'repeating' : 'normal';
+  return linkedTodo && hasTodoHabitInterval(linkedTodo.filters.reminder) ? 'routines' : 'reminders';
 };
+
+function NotificationKindIcon({ sectionKey }: { sectionKey: NotificationLogSectionKey }) {
+  const routine = sectionKey === 'routines';
+  return (
+    <View style={[styles.notificationLogIconWrap, !routine && styles.reminderIconWrap]}>
+      <Ionicons color={routine ? THEME_ACCENT : '#946700'} name={routine ? 'repeat' : 'notifications'} size={20} />
+    </View>
+  );
+}
 
 function NotificationLogSwipeRow({
   entry,
-  reminderKind,
+  sectionKey,
   onDelete,
   onPress,
 }: NotificationLogSwipeRowProps) {
@@ -3421,14 +3372,10 @@ function NotificationLogSwipeRow({
           onPress={onPress}
           style={({ pressed }) => [
             styles.notificationLogRow,
-            reminderKind === 'daily' && styles.notificationLogRowDaily,
-            reminderKind === 'one-time' && styles.notificationLogRowOneTime,
             pressed && styles.notificationLogRowPressed,
           ]}
         >
-          <View style={styles.notificationLogIconWrap}>
-            <Ionicons color={THEME_ACCENT} name="notifications-outline" size={20} />
-          </View>
+          <NotificationKindIcon sectionKey={sectionKey} />
           <View style={styles.notificationLogTextStack}>
             <Text numberOfLines={1} style={styles.notificationLogTitle}>
               {entry.title}
@@ -5850,6 +5797,14 @@ function CreateCommandPalette({
   );
 }
 
+function TodoDetailHost({ modal, onClose, children }: {
+  modal: boolean; onClose: () => void; children: React.ReactNode;
+}) {
+  return modal
+    ? <Modal transparent visible onRequestClose={onClose}>{children}</Modal>
+    : <>{children}</>;
+}
+
 const CreateDrawerHost = React.memo(function CreateDrawerHost({
   androidHostRef,
   children,
@@ -6192,6 +6147,7 @@ const PresetDeckPage = React.memo(function PresetDeckPage({
   }, [tryApplyInitialScroll]);
 
   const handleScrollBeginDrag = useCallback(() => {
+    resetOpenTodoRowSwipe();
     cancelInitialScrollRestore();
     userScrollingRef.current = true;
   }, [cancelInitialScrollRestore]);
@@ -6295,6 +6251,7 @@ function TodoApp() {
   }, [windowHeight]);
   const [todos, setTodos] = useState<Todo[]>([]);
   const [routineLogsTodoId, setRoutineLogsTodoId] = useState<string | null>(null);
+  const [coveredRoutineId, setCoveredRoutineId] = useState<string | null>(null);
   const routineLogSavingRef = useRef(false);
   const routineTogglePendingRef = useRef(new Set<string>());
   const [routineLogsComposing, setRoutineLogsComposing] = useState(false);
@@ -6678,6 +6635,7 @@ function TodoApp() {
   const searchCommandReturnSelectionRef = useRef({ end: 0, start: 0 });
   const searchInputFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchInputSelectionRef = useRef({ end: 0, start: 0 });
+  const [searchQuickMenuShortcut] = useState(createQuickMenuShortcut);
   const searchQueryValueRef = useRef(query);
   searchQueryValueRef.current = query;
   const suppressHeaderSearchFocusRef = useRef(false);
@@ -6695,6 +6653,7 @@ function TodoApp() {
   const createDrawerPickerRef = useRef<CreateDrawerPicker | null>(null);
   const createInputRef = useRef<TextInput>(null);
   const createDraftSelectionRef = useRef({ end: 0, start: 0 });
+  const [createQuickMenuShortcutTracker] = useState(createQuickMenuShortcut);
   const createDraftTextValueRef = useRef(createDraftText);
   const createInputFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingWidgetNewItemFocusRef = useRef(false);
@@ -6743,7 +6702,8 @@ function TodoApp() {
   const loadedRef = useRef(loaded);
   const settingsLoadedRef = useRef(settingsLoaded);
   const pendingDeleteIdsRef = useRef<Set<string>>(pendingDeleteIds);
-  const pendingTodoAlarmOpenIdRef = useRef<string | null>(null);
+  const pendingTodoAlarmOpenIdRef = useRef<{ id: string; fromWidget: boolean } | null>(null);
+  const [alarmDetailModal, setAlarmDetailModal] = useState(false);
   const pendingWidgetNewItemOpenRef = useRef(false);
   const pendingWidgetLatestModalTodoIdRef = useRef<string | null>(null);
   const latestWidgetEditorReturnTodoIdRef = useRef<string | null>(null);
@@ -6959,18 +6919,17 @@ function TodoApp() {
 
   const handleSearchQueryChange = useCallback((nextQuery: string) => {
     clearNotificationTodoReveal();
-    const previousQuery = searchQueryValueRef.current;
-    const commandCursorPosition = getDoubleSpaceCommandCursorPosition(
-      previousQuery,
+    const shortcut = searchQuickMenuShortcut.change(
+      searchQueryValueRef.current,
       nextQuery,
+      searchInputSelectionRef.current.start,
+      Date.now(),
     );
 
-    if (commandCursorPosition !== null) {
-      searchQueryValueRef.current = previousQuery;
-      setQuery(previousQuery);
-      if (!searchCommandPaletteVisible) {
-        openSearchCommandPalette(commandCursorPosition);
-      }
+    if (shortcut && !searchCommandPaletteVisible && searchMode === 'item') {
+      searchQueryValueRef.current = shortcut.text;
+      setQuery(shortcut.text);
+      openSearchCommandPalette(shortcut.cursor);
       return;
     }
 
@@ -6980,6 +6939,8 @@ function TodoApp() {
     clearNotificationTodoReveal,
     openSearchCommandPalette,
     searchCommandPaletteVisible,
+    searchMode,
+    searchQuickMenuShortcut,
   ]);
 
   const handleSearchModeChange = useCallback((nextMode: SearchMode) => {
@@ -9090,6 +9051,7 @@ function TodoApp() {
     setActiveTodoDetailDraftTags([]);
     todoDetailDraftTodoIdRef.current = null;
     setActiveDeletedTodoDetailId(null);
+    createDrawerEditingTodoIdRef.current = todo.id;
     setCreateDrawerEditingTodoId(todo.id);
     setCreateDrawerExpanded(false);
     setCreateDrawerFocusedField(initialField);
@@ -9780,15 +9742,15 @@ function TodoApp() {
     triggerSubtleHaptic();
   }, []);
 
-  const openTodoAlarmDetail = useCallback((id: string) => {
+  const openTodoAlarmDetail = useCallback((id: string, fromWidget = false) => {
     if (!loadedRef.current) {
-      pendingTodoAlarmOpenIdRef.current = id;
+      pendingTodoAlarmOpenIdRef.current = { id, fromWidget };
       return;
     }
 
     const todo = todosRef.current.find((item) => item.id === id);
     if (!todo || pendingDeleteIdsRef.current.has(id)) {
-      if (pendingTodoAlarmOpenIdRef.current === id) {
+      if (pendingTodoAlarmOpenIdRef.current?.id === id) {
         pendingTodoAlarmOpenIdRef.current = null;
       }
       return;
@@ -9796,50 +9758,63 @@ function TodoApp() {
 
     pendingTodoAlarmOpenIdRef.current = null;
     const isRoutine = hasTodoHabitInterval(todo.filters.reminder);
-    if (isRoutine) {
-      setRoutineLogsComposing(false);
-      setRoutineLogsTodoId(id);
-    }
     Keyboard.dismiss();
     searchInputRef.current?.blur();
-    closeListMenuState();
-    resetCreateDrawerState();
-    setActiveDeletedTodoDetailId(null);
-    setCreateDrawerPicker(null);
-    setCreateDrawerVisible(false);
-    setDatePickerVisible(false);
-    setPresetSaveModalVisible(false);
-    setPresetSaveName('');
-    setSearchKeywordEditTarget(null);
-    setSearchKeywordDraft('');
-    setSearchKeywordTitleDraft('');
-    setNotificationTodoRevealId(id);
-    setQuery('');
-    setItemSearchState(null);
-    reminderTimeModalRef.current?.close();
-    setHabitReminderModalVisible(false);
-    setRepeatReminderModalVisible(false);
-    setSettingsModalVisible(false);
-    setNavTab(null);
+    if (fromWidget) {
+      closeListMenuState();
+      resetCreateDrawerState();
+      setActiveDeletedTodoDetailId(null);
+      setCreateDrawerPicker(null);
+      setCreateDrawerVisible(false);
+      setDatePickerVisible(false);
+      setPresetSaveModalVisible(false);
+      setPresetSaveName('');
+      setSearchKeywordEditTarget(null);
+      setSearchKeywordDraft('');
+      setSearchKeywordTitleDraft('');
+      setNotificationTodoRevealId(id);
+      setQuery('');
+      setItemSearchState(null);
+      reminderTimeModalRef.current?.close();
+      setHabitReminderModalVisible(false);
+      setRepeatReminderModalVisible(false);
+      setSettingsModalVisible(false);
+      setNavTab(null);
+    }
 
     if (isRoutine) {
-      setActiveTodoDetailId(null);
-      setActiveTodoMenuId(null);
+      if (fromWidget) {
+        setActiveTodoDetailId(null);
+        setActiveTodoMenuId(null);
+      }
+      if (!fromWidget && routineLogsTodoId === id) return;
+      if (!fromWidget && routineLogsTodoId) setCoveredRoutineId(current => current ?? routineLogsTodoId);
+      setRoutineLogsComposing(false);
+      setRoutineLogsTodoId(id);
       return;
     }
 
-    if (!todo.done) {
+    if (!fromWidget && createDrawerVisibleRef.current && createDrawerEditingTodoIdRef.current === id) return;
+    // Leave a draft or an open panel mounted beneath the notification.
+    const needsModal = !fromWidget && (createDrawerVisibleRef.current || routineLogsTodoId !== null ||
+      backlogVisible || settingsModalVisible || filterConfigModalVisible || listMenuOpen ||
+      latestWidgetModalTodoId !== null || datePickerVisible || presetSaveModalVisible ||
+      habitReminderModalVisible || repeatReminderModalVisible || googleDriveBackupPicker !== null);
+    if (!todo.done && !needsModal) {
       openTodoEditor(todo);
       return;
     }
 
+    setAlarmDetailModal(!fromWidget);
     setActiveTodoDetailContentSelection({ end: 0, start: 0 });
     setActiveTodoDetailDraftContent(formatTodoDetailDraftContentForEditing(todo.content));
     setActiveTodoDetailDraftText(todo.text);
     setActiveTodoDetailDraftTags(normalizeTodoTags(todo.tags));
     todoDetailDraftTodoIdRef.current = id;
     setActiveTodoDetailId(id);
-  }, [closeListMenuState, openTodoEditor, resetCreateDrawerState]);
+  }, [backlogVisible, closeListMenuState, datePickerVisible, filterConfigModalVisible, googleDriveBackupPicker,
+    habitReminderModalVisible, latestWidgetModalTodoId, listMenuOpen, openTodoEditor, presetSaveModalVisible,
+    repeatReminderModalVisible, resetCreateDrawerState, routineLogsTodoId, settingsModalVisible]);
 
   const mergeNotificationLog = useCallback((entries: NotificationLogEntry[]) => {
     if (entries.length === 0) {
@@ -9897,9 +9872,9 @@ function TodoApp() {
       return;
     }
 
-    const todoId = pendingTodoAlarmOpenIdRef.current;
-    if (todoId) {
-      openTodoAlarmDetail(todoId);
+    const pending = pendingTodoAlarmOpenIdRef.current;
+    if (pending) {
+      openTodoAlarmDetail(pending.id, pending.fromWidget);
     }
   }, [loaded, openTodoAlarmDetail, todos]);
 
@@ -10700,7 +10675,7 @@ function TodoApp() {
     }
 
     if (route.todoId) {
-      openTodoAlarmDetail(route.todoId);
+      openTodoAlarmDetailRef.current(route.todoId, true);
       return;
     }
 
@@ -10710,7 +10685,6 @@ function TodoApp() {
     openCreateDrawerFromWidget,
     openLatestItemsFromWidget,
     openTodayFromWidget,
-    openTodoAlarmDetail,
   ]);
 
   useEffect(() => {
@@ -13543,6 +13517,7 @@ function TodoApp() {
     };
   }, [activeTodoMenuId, currentTodoEditTargets, dateStatusNow]);
   const routineLogsTodo = todos.find(todo => todo.id === routineLogsTodoId) ?? null;
+  const coveredRoutine = coveredRoutineId && coveredRoutineId !== routineLogsTodoId ? todosById.get(coveredRoutineId) : null;
   const addRoutineLog = useCallback(async (text: string) => {
     if (routineLogSavingRef.current) throw new Error('Already saving');
     const todo = todosRef.current.find(item => item.id === routineLogsTodoId);
@@ -13620,6 +13595,7 @@ function TodoApp() {
     [activeDeletedTodoDetailId, deletedTodos],
   );
   useEffect(() => {
+    if (activeTodoDetailId === null) setAlarmDetailModal(false);
     setActiveTodoDetailExpanded(false);
     setActiveTodoDetailEditingTitle(false);
     setActiveTodoDetailContentActive(false);
@@ -14881,6 +14857,11 @@ function TodoApp() {
     onRestore: offset => { scrollOffsetY.current = offset; actualScrollOffsetY.current = offset; },
     skipRestore: skipNextQuickPresetRememberedScroll,
   });
+  const beginTodoScroll = todoScrollMemory.onScrollBeginDrag;
+  const handleTodoScrollBeginDrag = useCallback(() => {
+    resetOpenTodoRowSwipe();
+    beginTodoScroll();
+  }, [beginTodoScroll]);
   const drivePickerScrollMemory = useRememberedScroll(`drive-picker:${googleDriveBackupPicker?.mode ?? 'closed'}`, googleDriveBackupPickerScrollRef, { active: googleDriveBackupPicker !== null });
   const notificationScrollMemory = useRememberedScroll('notifications', notificationListRef, {
     active: navTab === 'notifications' && !routineLogsTodoId && !createDrawerVisible && !settingsModalVisible,
@@ -16430,6 +16411,7 @@ function TodoApp() {
     ));
   }, [
     availableTodoTags,
+    createCommandPaletteVisible,
     createDraftFilters.date,
     createDraftFilters.reminder,
     createDraftPinned,
@@ -16530,21 +16512,23 @@ function TodoApp() {
   }, []);
 
   const handleCreateDraftTextChange = useCallback((nextText: string) => {
-    const previousText = createDraftTextValueRef.current;
-    const commandCursorPosition = getDoubleSpaceCommandCursorPosition(previousText, nextText);
+    const shortcut = createQuickMenuShortcutTracker.change(
+      createDraftTextValueRef.current,
+      nextText,
+      createDraftSelectionRef.current.start,
+      Date.now(),
+    );
 
-    if (commandCursorPosition !== null) {
-      createDraftTextValueRef.current = previousText;
-      setCreateDraftText(previousText);
-      if (!createCommandPaletteVisible) {
-        openCreateCommandPalette(commandCursorPosition);
-      }
+    if (shortcut && !createCommandPaletteVisible) {
+      createDraftTextValueRef.current = shortcut.text;
+      setCreateDraftText(shortcut.text);
+      openCreateCommandPalette(shortcut.cursor);
       return;
     }
 
     createDraftTextValueRef.current = nextText;
     setCreateDraftText(nextText);
-  }, [createCommandPaletteVisible, openCreateCommandPalette]);
+  }, [createCommandPaletteVisible, createQuickMenuShortcutTracker, openCreateCommandPalette]);
 
   const selectTodoGroupMode = useCallback((groupMode: TodoGroupMode) => {
     if (effectiveGroupMode === groupMode) {
@@ -18837,6 +18821,7 @@ function TodoApp() {
 
   useEffect(() => {
     routineLogTapGateRef.current.reset();
+    resetOpenTodoRowSwipe();
   }, [navTab, openMenuPresetId, openQuickPresetNavSlotNumber, settingsModalVisible, createDrawerVisible, routineLogsTodoId]);
 
   useEffect(() => {
@@ -21684,9 +21669,8 @@ function TodoApp() {
 
   const notificationLogListRows = useMemo<NotificationLogListRow[]>(() => {
     const entriesBySection: Record<NotificationLogSectionKey, NotificationLogEntry[]> = {
-      habits: [],
-      repeating: [],
-      normal: [],
+      routines: [],
+      reminders: [],
     };
 
     notificationLogEntries.forEach((entry) => {
@@ -21697,6 +21681,7 @@ function TodoApp() {
     });
 
     return NOTIFICATION_LOG_SECTIONS.flatMap((section) => {
+      if (!entriesBySection[section.key].length) return [];
       const isCollapsed = collapsedNotificationSections.has(section.key);
       return [
         {
@@ -21710,6 +21695,7 @@ function TodoApp() {
         ...(!isCollapsed
           ? entriesBySection[section.key].map((entry) => ({
               entry,
+              sectionKey: section.key,
               id: `notification-entry-${entry.id}`,
               type: 'entry' as const,
             }))
@@ -21766,20 +21752,10 @@ function TodoApp() {
       }
 
       const entry = item.entry;
-      const linkedTodo = entry.todoId ? todosById.get(entry.todoId) : null;
-      const reminder = linkedTodo
-        ? decodeTodoReminder(linkedTodo.filters.reminder)
-        : null;
-      const reminderKind = reminder?.repeat === 'daily'
-        ? 'daily'
-        : reminder?.repeat === 'none'
-          ? 'one-time'
-          : 'other';
-
       return (
         <MemoizedNotificationLogSwipeRow
           entry={entry}
-          reminderKind={reminderKind}
+          sectionKey={item.sectionKey}
           onDelete={() => deleteNotificationLogEntry(entry.id)}
           onPress={() => openNotificationLogEntry(entry)}
         />
@@ -21789,7 +21765,6 @@ function TodoApp() {
       clearNotificationSection,
       deleteNotificationLogEntry,
       openNotificationLogEntry,
-      todosById,
       toggleNotificationSection,
     ],
   );
@@ -22413,7 +22388,10 @@ function TodoApp() {
             autoCorrect
             clearButtonMode="while-editing"
             multiline={false}
+            nativeID="quick-menu-search"
+            onBlur={searchQuickMenuShortcut.reset}
             onChangeText={handleSearchQueryChange}
+            onKeyPress={Platform.OS === 'web' ? ignoreRepeatedSpaceKey : undefined}
             onFocus={() => {
               if (suppressHeaderSearchFocusRef.current) {
                 suppressHeaderSearchFocusRef.current = false;
@@ -23067,6 +23045,7 @@ function TodoApp() {
                                   pressed && styles.notificationLogRowPressed,
                                 ]}
                               >
+                                <NotificationKindIcon sectionKey="routines" />
                                 <View style={styles.notificationLogTextStack}>
                                   <Text numberOfLines={1} style={styles.notificationLogTitle}>
                                     {todo.text}
@@ -23223,7 +23202,7 @@ function TodoApp() {
                 <TodoFlatList
                   onLayout={todoScrollMemory.onLayout}
                   onContentSizeChange={todoScrollMemory.onContentSizeChange}
-                  onScrollBeginDrag={todoScrollMemory.onScrollBeginDrag}
+                  onScrollBeginDrag={handleTodoScrollBeginDrag}
                   ref={todoListRef}
                   alwaysBounceVertical={false}
                   bounces={false}
@@ -24479,6 +24458,7 @@ function TodoApp() {
         ) : null}
 
         {activeTodoDetail ? (
+          <TodoDetailHost modal={alarmDetailModal} onClose={closeTodoDetailModal}>
           <View
             accessibilityViewIsModal
             style={styles.todoDetailOverlay}
@@ -24738,6 +24718,7 @@ function TodoApp() {
               </View>
             </View>
           </View>
+          </TodoDetailHost>
         ) : null}
 
         {latestWidgetModalTodo ? (
@@ -24960,8 +24941,7 @@ function TodoApp() {
               }}
               style={styles.createDrawerModalRoot}
             >
-              <KeyboardStickyView
-                enabled={false}
+              <View
                 pointerEvents="box-none"
                 style={[
                   styles.createDrawerLayer,
@@ -24993,7 +24973,7 @@ function TodoApp() {
                     />
                   </View>
                 </View>
-              </KeyboardStickyView>
+              </View>
             </View>
           ) : null}
         </CreateDrawerHost>
@@ -25028,6 +25008,7 @@ function TodoApp() {
               />
             </Animated.View>
             <KeyboardStickyView
+              key={createCommandPaletteVisible ? 'quick-menu' : 'editor'}
               enabled={!createDrawerUsesFullScreen && Platform.OS !== 'web'}
               pointerEvents="box-none"
               style={[
@@ -25308,8 +25289,11 @@ function TodoApp() {
                             autoCapitalize="sentences"
                             autoCorrect
                             multiline
+                            nativeID="quick-menu-title"
+                            onBlur={createQuickMenuShortcutTracker.reset}
                             onChangeText={handleCreateDraftTextChange}
                             onFocus={() => setCreateDrawerFocusedField('title')}
+                            onKeyPress={Platform.OS === 'web' ? ignoreRepeatedSpaceKey : undefined}
                             onSelectionChange={(event) => {
                               createDraftSelectionRef.current = event.nativeEvent.selection;
                             }}
@@ -25739,9 +25723,9 @@ function TodoApp() {
           onUndoDelete={headerUndoEntry?.label === 'Delete todo' ? () => applyUndoHistoryEntry(headerUndoEntry) : undefined}
         />}
 
-        {routineLogsTodo && <RoutineLogsScreen
-          key={routineLogsTodo.id}
-          todo={routineLogsTodo}
+        {[coveredRoutine, routineLogsTodo].map(routine => routine && <RoutineLogsScreen
+          key={routine.id}
+          todo={routine}
           initiallyComposing={routineLogsComposing}
           reachSpace={detailOneHandedSpace}
           onAdd={addRoutineLog}
@@ -25749,9 +25733,21 @@ function TodoApp() {
           onEditLog={editRoutineLog}
           undoLabel={headerUndoEntry?.label ?? null}
           onUndo={() => { if (headerUndoEntry) applyUndoHistoryEntry(headerUndoEntry); }}
-          onClose={() => setRoutineLogsTodoId(null)}
-          onEdit={() => { setRoutineLogsTodoId(null); openTodoEditor(routineLogsTodo, 'title'); editorReturnRef.current = { kind: 'routine', id: routineLogsTodo.id }; }}
-        />}
+          onClose={() => {
+            setRoutineLogsTodoId(coveredRoutineId);
+            setCoveredRoutineId(null);
+          }}
+          onEdit={() => {
+            if (coveredRoutine || createDrawerVisible || settingsModalVisible || backlogVisible) {
+              setAlarmDetailModal(true);
+              setActiveTodoDetailId(routine.id);
+              return;
+            }
+            setRoutineLogsTodoId(null);
+            openTodoEditor(routine, 'title');
+            editorReturnRef.current = { kind: 'routine', id: routine.id };
+          }}
+        />)}
 
         {habitReminderModalVisible ? (
         <HabitReminderModal
@@ -32131,11 +32127,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 11,
   },
-  notificationLogRowDaily: {
-    backgroundColor: '#F3F7FF',
-  },
-  notificationLogRowOneTime: {
-    backgroundColor: '#FFF9F0',
+  reminderIconWrap: {
+    backgroundColor: '#FFE69A',
   },
   notificationLogRowPressed: {
     opacity: 0.72,

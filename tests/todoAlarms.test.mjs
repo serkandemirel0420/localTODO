@@ -264,6 +264,17 @@ test('notification taps route ordinary and routine reminders to their item', asy
   assert.deepEqual(opened.sort(), ['normal-tap', 'routine-tap']);
 });
 
+test('taps on Android notifications without a data payload recover the task from the alarm identifier', () => {
+  const h = createHarness();
+  const opened = [];
+  h.alarms.addTodoAlarmResponseListener(id => opened.push(id));
+  for (const suffix of ['regular', 'routine:habit:1d']) {
+    const request = { identifier: `local-todo:todo-alarm:${suffix}`, content: {} };
+    h.responseListener({ notification: { request, date: Date.now() } });
+  }
+  assert.deepEqual(opened, ['regular', 'routine']);
+});
+
 test('daily items use a repeating morning alert, including dated and future-start items', async () => {
   const h = createHarness({ hour: 12 });
   const base = { ...routine('daily', '1d'), filters: { date: [], reminder: ['repeat:daily'] } };

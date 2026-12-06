@@ -21,6 +21,13 @@ class LocalTodoNotificationsService : NotificationsService() {
   }
 
   override fun onReceive(context: Context, intent: Intent?) {
+    if (intent?.action == ReminderTray.DISMISSED) {
+      ReminderTray.removeEmptySummaries(context)
+      return
+    }
+    if (intent?.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+      ReminderTray.migratePosted(context)
+    }
     super.onReceive(context, intent)
     if (intent?.action in SETUP_ACTIONS) {
       LocalTodoWidgetUpdater.updateAll(context)

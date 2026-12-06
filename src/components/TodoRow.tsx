@@ -133,10 +133,14 @@ type TodoSwipeContainerProps = {
   onDone: () => void;
   onMenu: () => void;
   onOpen: (controller: TodoSwipeController) => void;
-  onStart: () => void;
+  onStart: (controller: TodoSwipeController) => void;
 };
 
 let openTodoSwipeable: TodoSwipeController | null = null;
+
+export function resetOpenTodoRowSwipe() {
+  openTodoSwipeable?.reset();
+}
 
 const TodoSwipeContainer = React.forwardRef<
   TodoSwipeController,
@@ -157,38 +161,36 @@ const TodoSwipeContainer = React.forwardRef<
   const controllerRef = useRef<TodoSwipeController | null>(null);
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
-  const isOpenRef = useRef(false);
+  const swipeGestureActiveRef = useRef(false);
   const swipeAnimationRunRef = useRef(0);
   const [actionsVisible, setActionsVisible] = useState(false);
 
   const reset = useCallback(() => {
+    swipeGestureActiveRef.current = false;
     swipeAnimationRunRef.current += 1;
     translateX.stopAnimation();
     translateX.setValue(0);
-    isOpenRef.current = false;
     setActionsVisible(false);
-  }, [translateX]);
+    if (controllerRef.current) onClose(controllerRef.current);
+  }, [onClose, translateX]);
 
   const close = useCallback(() => {
     const runId = swipeAnimationRunRef.current + 1;
     swipeAnimationRunRef.current = runId;
+    // PanResponder updates the same value on JS; recycling can reset it synchronously.
     Animated.spring(translateX, {
       bounciness: 0,
       speed: 24,
       toValue: 0,
-      useNativeDriver: true,
-    }).start(() => {
-      if (swipeAnimationRunRef.current !== runId) {
+      useNativeDriver: false,
+    }).start(({ finished }) => {
+      if (!finished || swipeAnimationRunRef.current !== runId) {
         return;
       }
 
-      if (isOpenRef.current && controllerRef.current) {
-        isOpenRef.current = false;
-        onClose(controllerRef.current);
-      }
-      setActionsVisible(false);
+      reset();
     });
-  }, [onClose, translateX]);
+  }, [reset, translateX]);
 
   const controller = useMemo<TodoSwipeController>(() => ({ close, reset }), [close, reset]);
   controllerRef.current = controller;
@@ -201,18 +203,27 @@ const TodoSwipeContainer = React.forwardRef<
       Math.abs(gesture.dx) > Math.abs(gesture.dy) * GROUPED_SWIPE_DIRECTION_RATIO
     ),
     onPanResponderGrant: () => {
+      swipeGestureActiveRef.current = true;
       swipeAnimationRunRef.current += 1;
       translateX.stopAnimation();
-      onStart();
+      onStart(controller);
       setActionsVisible(true);
     },
     onPanResponderMove: (_event, gesture) => {
+      if (!swipeGestureActiveRef.current) return;
       translateX.setValue(Math.max(
         -RIGHT_SWIPE_ACTION_WIDTH,
         Math.min(LEFT_SWIPE_ACTION_WIDTH, gesture.dx),
       ));
     },
     onPanResponderRelease: (_event, gesture) => {
+      if (!swipeGestureActiveRef.current) return;
+      swipeGestureActiveRef.current = false;
+      if (Math.abs(gesture.dx) <= Math.abs(gesture.dy) * GROUPED_SWIPE_DIRECTION_RATIO) {
+        reset();
+        return;
+      }
+
       if (gesture.dx > LEFT_SWIPE_OPEN_DISTANCE) {
         swipeAnimationRunRef.current += 1;
         setActionsVisible(true);
@@ -220,9 +231,8 @@ const TodoSwipeContainer = React.forwardRef<
           bounciness: 2,
           speed: 18,
           toValue: LEFT_SWIPE_ACTION_WIDTH,
-          useNativeDriver: true,
+          useNativeDriver: false,
         }).start();
-        isOpenRef.current = true;
         onOpen(controller);
         return;
       }
@@ -233,13 +243,13 @@ const TodoSwipeContainer = React.forwardRef<
         Animated.timing(translateX, {
           duration: 90,
           toValue: 0,
-          useNativeDriver: true,
-        }).start(() => {
-          if (swipeAnimationRunRef.current !== runId) {
+          useNativeDriver: false,
+        }).start(({ finished }) => {
+          if (!finished || swipeAnimationRunRef.current !== runId) {
             return;
           }
 
-          setActionsVisible(false);
+          reset();
           onMenu();
         });
         return;
@@ -247,17 +257,17 @@ const TodoSwipeContainer = React.forwardRef<
 
       close();
     },
-    onPanResponderTerminate: close,
-    onPanResponderTerminationRequest: () => false,
-  }), [close, controller, onMenu, onOpen, onStart, translateX]);
+    onPanResponderTerminate: reset,
+    onPanResponderTerminationRequest: () => true,
+  }), [close, controller, onMenu, onOpen, onStart, reset, translateX]);
 
   useEffect(() => () => {
-    if (isOpenRef.current && controllerRef.current) {
-      onClose(controllerRef.current);
+    if (openTodoSwipeable === controller) {
+      openTodoSwipeable = null;
     }
-  }, [onClose]);
-
-  const shouldRenderActions = actionsVisible || isOpenRef.current;
+    swipeAnimationRunRef.current += 1;
+    translateX.stopAnimation();
+  }, [controller, translateX]);
 
   return (
     <View
@@ -266,7 +276,7 @@ const TodoSwipeContainer = React.forwardRef<
         !isGroupedLayout && styles.lightweightSwipeContainerStandalone,
       ]}
     >
-      {shouldRenderActions ? (
+      {actionsVisible ? (
         <>
           <View style={styles.lightweightSwipeActionsLeft}>
             <GestureTouchableOpacity
@@ -691,19 +701,13 @@ function TodoRowComponent({
     }
   }, [item.id]);
 
-  useEffect(() => {
-    if (!isMenuTarget) {
-      return;
-    }
-
-    if (swipeDirtyRef.current) {
-      swipeDirtyRef.current = false;
+  useLayoutEffect(() => {
+    if (!swipeEnabled && swipeDirtyRef.current) {
       swipeContainerRef.current?.reset();
-    } else {
-      swipeContainerRef.current?.close();
+      swipeDirtyRef.current = false;
+      setIsSwipeOpen(false);
     }
-    setIsSwipeOpen(false);
-  }, [isMenuTarget]);
+  }, [swipeEnabled]);
 
   const closeSwipeable = useCallback(() => {
     swipeContainerRef.current?.close();
@@ -948,10 +952,11 @@ function TodoRowComponent({
     [],
   );
 
-  const handleSwipeableStart = useCallback(() => {
+  const handleSwipeableStart = useCallback((swipeable: TodoSwipeController) => {
     swipeDirtyRef.current = true;
-    closeOtherOpenSwipeable();
-  }, [closeOtherOpenSwipeable]);
+    if (openTodoSwipeable !== swipeable) resetOpenTodoRowSwipe();
+    openTodoSwipeable = swipeable;
+  }, []);
 
   const handleSwipeableOpen = useCallback(
     (swipeable: TodoSwipeController) => {
@@ -962,25 +967,10 @@ function TodoRowComponent({
 
       swipeDirtyRef.current = true;
       setIsSwipeOpen(true);
-      closeOtherOpenSwipeable();
       triggerSubtleHaptic();
-
-      if (openTodoSwipeable && openTodoSwipeable !== swipeable) {
-        openTodoSwipeable.close();
-      }
-
       openTodoSwipeable = swipeable;
     },
-    [closeOtherOpenSwipeable, closeSwipeable, isPendingDelete],
-  );
-
-  useEffect(
-    () => () => {
-      if (openTodoSwipeable === swipeContainerRef.current) {
-        openTodoSwipeable = null;
-      }
-    },
-    [],
+    [closeSwipeable, isPendingDelete],
   );
 
   const rowCardStyle = [

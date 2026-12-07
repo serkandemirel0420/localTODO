@@ -7305,10 +7305,10 @@ function TodoApp() {
     setPendingDeleteIds(new Set());
     setSelectedTodoIds(new Set());
     setTodos(remoteTodos);
-    setNotificationLogEntries(remoteNotificationLogEntries);
     localTodoStore.replaceAllLocal(remoteTodos).catch(() => undefined);
     notificationLogStore
       .replaceAll(remoteNotificationLogEntries)
+      .then(setNotificationLogEntries)
       .catch(() => undefined);
     reconcileTodoAlarms(remoteTodos).catch(() => undefined);
   }, []);
@@ -9821,9 +9821,6 @@ function TodoApp() {
       return;
     }
 
-    setNotificationLogEntries((current) => (
-      normalizeNotificationLogEntries([...entries, ...current])
-    ));
     notificationLogStore
       .merge(entries)
       .then((nextEntries) => {
@@ -9834,9 +9831,6 @@ function TodoApp() {
   }, []);
 
   const appendNotificationLogEntry = useCallback((entry: NotificationLogEntry) => {
-    setNotificationLogEntries((current) => (
-      normalizeNotificationLogEntries([entry, ...current])
-    ));
     notificationLogStore
       .append(entry)
       .then((nextEntries) => {

@@ -76,73 +76,62 @@ export const normalizeNotificationLogEntries = (
     .slice(0, NOTIFICATION_LOG_LIMIT);
 };
 
-const saveNotificationLogEntries = async (
-  entries: NotificationLogEntry[],
-  current?: NotificationLogEntry[],
-) => {
-  const normalized = normalizeNotificationLogEntries(entries);
-  const serialized = JSON.stringify(normalized);
-
-  if (current && JSON.stringify(current) === serialized) {
-    return current;
-  }
-
-  await AsyncStorage.setItem(
-    STORAGE_KEY,
-    serialized,
-  );
-
-  return normalized;
-};
-
-const loadNotificationLogEntries = async () => {
+const loadNotificationLog = async () => {
   const stored = await AsyncStorage.getItem(STORAGE_KEY);
-  if (!stored) {
-    return [];
-  }
+  const value: unknown = stored ? JSON.parse(stored) : null;
+  const record = isRecord(value) && !Array.isArray(value) ? value : null;
+  const deletedIds = Array.isArray(record?.deletedIds)
+    ? record.deletedIds.filter((id): id is string => typeof id === 'string')
+    : [];
 
-  return normalizeNotificationLogEntries(JSON.parse(stored) as unknown);
+  return {
+    stored,
+    entries: normalizeNotificationLogEntries(record ? record.entries : value),
+    deletedIds: new Set(deletedIds),
+  };
 };
+
+const updateNotificationLog = (
+  update: (current: Awaited<ReturnType<typeof loadNotificationLog>>) => NotificationLogEntry[],
+) => enqueueNotificationLogMutation(async () => {
+  const current = await loadNotificationLog();
+  const entries = normalizeNotificationLogEntries(
+    update(current).filter((entry) => !current.deletedIds.has(entry.id)),
+  );
+  const serialized = JSON.stringify({ entries, deletedIds: Array.from(current.deletedIds) });
+  if (serialized !== current.stored) {
+    await AsyncStorage.setItem(STORAGE_KEY, serialized);
+  }
+  return entries;
+});
+
+const deleteNotificationLogEntries = (ids: string[]) => updateNotificationLog((current) => {
+  // Android can surface a delivered notification again while it remains in the tray.
+  // Remember the delivery ID so a future occurrence of the same alarm still appears.
+  ids.forEach((id) => current.deletedIds.add(id));
+  return current.entries;
+});
 
 export const notificationLogStore = {
   append(entry: NotificationLogEntry) {
-    return enqueueNotificationLogMutation(async () => {
-      const current = await loadNotificationLogEntries();
-      return saveNotificationLogEntries([entry, ...current], current);
-    });
+    return updateNotificationLog((current) => [entry, ...current.entries]);
   },
 
   delete(id: string) {
-    return enqueueNotificationLogMutation(async () => {
-      const current = await loadNotificationLogEntries();
-      return saveNotificationLogEntries(
-        current.filter((entry) => entry.id !== id),
-        current,
-      );
-    });
+    return deleteNotificationLogEntries([id]);
   },
 
-  load: loadNotificationLogEntries,
-
-  deleteMany(ids: string[]) {
-    const idsToDelete = new Set(ids);
-    return enqueueNotificationLogMutation(async () => {
-      const current = await loadNotificationLogEntries();
-      return saveNotificationLogEntries(
-        current.filter((entry) => !idsToDelete.has(entry.id)),
-        current,
-      );
-    });
+  async load() {
+    return (await loadNotificationLog()).entries;
   },
+
+  deleteMany: deleteNotificationLogEntries,
 
   merge(entries: NotificationLogEntry[]) {
-    return enqueueNotificationLogMutation(async () => {
-      const current = await loadNotificationLogEntries();
-      return saveNotificationLogEntries([...entries, ...current], current);
-    });
+    return updateNotificationLog((current) => [...entries, ...current.entries]);
   },
 
   replaceAll(entries: NotificationLogEntry[]) {
-    return enqueueNotificationLogMutation(() => saveNotificationLogEntries(entries));
+    return updateNotificationLog(() => entries);
   },
 };

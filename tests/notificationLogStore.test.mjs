@@ -4,12 +4,14 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { createAsyncMutationQueue } from '../src/asyncMutationQueue.ts';
 
-function loadStore() {
-  let saved = null;
-  const storage = {
+function createStorage(saved = null) {
+  return {
     getItem: async () => saved,
     setItem: async (_key, value) => { saved = value; },
   };
+}
+
+function loadStore(storage = createStorage()) {
   const code = ts.transpileModule(readFileSync('src/storage/notificationLogStore.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   }).outputText;
@@ -45,4 +47,22 @@ test('section clearing persists only selected deletions and preserves concurrent
   ]);
   await store.deleteMany([]);
   assert.equal((await store.load()).length, 4);
+});
+
+test('cleared notifications stay cleared when Android reports them again after restart', async () => {
+  const routine = entry('routine-1', 'todo:habit:1', 1);
+  const reminder = entry('reminder-1', 'todo:normal:1', 2);
+  const storage = createStorage(JSON.stringify([routine, reminder]));
+  const store = loadStore(storage);
+  await store.deleteMany([routine.id]);
+  await store.delete(reminder.id);
+
+  const reopenedStore = loadStore(storage);
+  assert.deepEqual(await reopenedStore.merge([routine, reminder]), []);
+  assert.deepEqual(await reopenedStore.append(reminder), []);
+  assert.deepEqual(await reopenedStore.replaceAll([routine, reminder]), []);
+
+  const nextRoutine = entry('routine-2', routine.requestIdentifier, 3);
+  assert.deepEqual(await reopenedStore.merge([routine, nextRoutine]), [nextRoutine]);
+  assert.deepEqual(await reopenedStore.load(), [nextRoutine]);
 });

@@ -101,6 +101,8 @@ import {
 } from './src/components/ReminderTimeModal';
 import { RoutineLogsScreen } from './src/components/RoutineLogsScreen';
 import { BacklogScreen } from './src/components/BacklogScreen';
+import { QuickNotesScreen } from './src/components/QuickNotesScreen';
+import { quickNotes } from './src/quickNotes';
 import { normalizeRoutineLogs } from './src/routineLogs';
 import { HabitReminderModal } from './src/components/HabitReminderModal';
 import { BiometricLockProvider, BiometricLockScreen, BiometricLockSetting, useBiometricLock } from './src/components/BiometricLock';
@@ -6322,7 +6324,7 @@ function TodoApp() {
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>('auto');
   const [voiceNote, setVoiceNote] = useState('');
   const [voiceProcessingTranscript, setVoiceProcessingTranscript] = useState('');
-  const [voiceWidgetPrompt, setVoiceWidgetPrompt] = useState(false);
+  const [voiceWidgetPrompt, setVoiceWidgetPrompt] = useState<false | 'title' | 'quick-note'>(false);
   const [voiceConnection, setVoiceConnection] = useState<OpenAIVoiceConnection | null>(null);
   const voiceConnectionRef = useRef<OpenAIVoiceConnection | null>(null);
   voiceConnectionRef.current = voiceConnection;
@@ -6335,7 +6337,7 @@ function TodoApp() {
   const voiceSessionRef = useRef(0);
   const liveVoiceRef = useRef<ReturnType<typeof startLiveVoiceTranscription> | null>(null);
   const lastVoiceTranscriptRef = useRef('');
-  const voiceTargetRef = useRef<'title' | 'content'>('title');
+  const voiceTargetRef = useRef<'title' | 'content' | 'quick-note'>('title');
   const voiceEditTodoIdRef = useRef<string | null>(null);
   const voiceSourceRef = useRef<VoiceSource | null>(null);
   const voiceActionRef = useRef(false);
@@ -6376,6 +6378,7 @@ function TodoApp() {
   const [loaded, setLoaded] = useState(false);
   const [navTab, setNavTab] = useState<NavTab | null>(null);
   const [backlogVisible, setBacklogVisible] = useState(false);
+  const [quickNotesVisible, setQuickNotesVisible] = useState(false);
   const [backlogResumeId, setBacklogResumeId] = useState<string | null>(null);
   const editorReturnRef = useRef<{ kind: 'routine' | 'backlog'; id: string } | null>(null);
   const [menuMode, setMenuMode] = useState<MenuMode | null>(null);
@@ -9757,6 +9760,7 @@ function TodoApp() {
     }
 
     pendingTodoAlarmOpenIdRef.current = null;
+    setQuickNotesVisible(false);
     const isRoutine = hasTodoHabitInterval(todo.filters.reminder);
     Keyboard.dismiss();
     searchInputRef.current?.blur();
@@ -10640,6 +10644,14 @@ function TodoApp() {
     }
     lastHandledWidgetUrlRef.current = { timestamp: now, url };
 
+    if (route.kind === 'quick-note') {
+      // This screen opens above everything else, so an open draft stays untouched beneath it.
+      Keyboard.dismiss();
+      setQuickNotesVisible(true);
+      setVoiceWidgetPrompt('quick-note');
+      return;
+    }
+    setQuickNotesVisible(false);
     if (route.kind === 'new-item') {
       openCreateDrawerFromWidget();
       return;
@@ -10659,7 +10671,7 @@ function TodoApp() {
       setPresetSaveModalVisible(false);
       setBacklogVisible(false);
       setRoutineLogsTodoId(null);
-      setVoiceWidgetPrompt(true);
+      setVoiceWidgetPrompt('title');
       return;
     }
 
@@ -19242,7 +19254,7 @@ function TodoApp() {
     });
   }, [resolveVoiceTags]);
 
-  const handleVoiceRecording = useCallback(async (source: VoiceSource, start: boolean, target: 'title' | 'content' = 'title') => {
+  const handleVoiceRecording = useCallback(async (source: VoiceSource, start: boolean, target: 'title' | 'content' | 'quick-note' = 'title') => {
     const session = voiceSessionRef.current;
     const editingTodoId = start && source === 'drawer'
       ? createDrawerEditingTodoIdRef.current
@@ -19310,7 +19322,7 @@ function TodoApp() {
         }
         if (!isCurrent()) return;
 
-        if (source === 'drawer' && voiceTarget === 'content') {
+        if (voiceTarget === 'quick-note' || (source === 'drawer' && voiceTarget === 'content')) {
           if (activeConnection && !transcript) {
             transcript = await fetchOpenAIVoiceTranscript(activeConnection, audioPath, voiceLanguage, requestSignal());
             if (!isCurrent()) return;
@@ -19318,6 +19330,11 @@ function TodoApp() {
           const dictation = transcript?.trim();
           if (!dictation || !/[\p{L}\p{N}]/u.test(dictation)) {
             throw new Error('No speech was recognized. Please try again.');
+          }
+          if (voiceTarget === 'quick-note') {
+            await quickNotes.addVoice(dictation);
+            triggerSubtleHaptic();
+            return;
           }
           setCreateDraftContent((current) => {
             if (!current.trim()) return dictation;
@@ -19565,7 +19582,9 @@ function TodoApp() {
           ...customTagsRef.current,
           ...todosRef.current.flatMap((todo) => todo.tags),
         ]);
-        liveVoice = startLiveVoiceTranscription(activeConnection, voiceLanguage, { lists: knownLists, knownTags });
+        liveVoice = startLiveVoiceTranscription(activeConnection, voiceLanguage,
+          // List and tag names could change words that must be saved exactly as spoken.
+          target === 'quick-note' ? undefined : { lists: knownLists, knownTags });
         liveVoiceRef.current = liveVoice;
         await NativeModules.VoiceInput.startStreaming(liveVoice.id);
       } else {
@@ -19689,7 +19708,7 @@ function TodoApp() {
     const timer = setTimeout(() => {
       setVoiceWidgetPrompt(false);
       if (voiceStatusRef.current !== 'idle') cancelVoiceInput();
-      void handleVoiceRecordingRef.current('navigation', true);
+      void handleVoiceRecordingRef.current('navigation', true, voiceWidgetPrompt);
     }, 120);
     return () => clearTimeout(timer);
   }, [voiceWidgetPrompt, appLockState.ready, appLockState.locked, startupDataReady, voiceConnectionReady, cancelVoiceInput]);
@@ -23226,7 +23245,7 @@ function TodoApp() {
 
         </View>
 
-        {voiceWidgetPrompt && appLockState.ready && !appLockState.locked && voiceConnectionReady && !voiceConnection ? (
+        {voiceWidgetPrompt === 'title' && appLockState.ready && !appLockState.locked && voiceConnectionReady && !voiceConnection ? (
           <View style={styles.voiceWidgetFallbackBanner}>
             <Text style={styles.voiceWidgetFallbackText}>
               Tap the microphone below to start or stop recording.
@@ -23300,6 +23319,18 @@ function TodoApp() {
             >
               <Ionicons color={backlogVisible ? NAV_ACCENT : NAV_ICON_INACTIVE} name="albums-outline" size={23} />
             </Pressable>
+            {Platform.OS === 'android' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityHint="Shows text saved exactly as you spoke or selected it"
+                accessibilityLabel="Quick notes"
+                accessibilityState={{ selected: quickNotesVisible }}
+                onPress={() => { Keyboard.dismiss(); setQuickNotesVisible(true); }}
+                style={({ pressed }) => [styles.bottomNavItem, pressed && styles.bottomNavItemPressed]}
+              >
+                <Ionicons color={quickNotesVisible ? NAV_ACCENT : NAV_ICON_INACTIVE} name="document-text-outline" size={23} />
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Notifications"
@@ -25672,7 +25703,7 @@ function TodoApp() {
                 ) : null}
               </Animated.View>
             </KeyboardStickyView>
-            {voiceStatus !== 'idle' && createDrawerVisible ? (
+            {voiceStatus !== 'idle' && createDrawerVisible && !quickNotesVisible ? (
               <VoiceListeningIndicator
                 bottomInset={Platform.OS === 'android' ? 20 : 28}
                 dimmed={false}
@@ -25707,6 +25738,33 @@ function TodoApp() {
           onClose={handleReminderTimeModalClose}
           onConfirm={confirmReminderTime}
         />
+
+        {quickNotesVisible && <QuickNotesScreen
+          recordDisabled={!voiceConnectionReady || voiceStatus !== 'idle'}
+          onClose={() => {
+            setVoiceWidgetPrompt(false);
+            // Back leaves the recording first, then the screen.
+            if (voiceStatusRef.current !== 'idle') cancelVoiceInput();
+            else setQuickNotesVisible(false);
+          }}
+          onRecord={() => { void handleVoiceRecording('navigation', true, 'quick-note'); }}
+        >
+          {voiceStatus !== 'idle' ? (
+            <VoiceListeningIndicator
+              bottomInset={20}
+              language={voiceLanguage}
+              liveVoice={liveVoiceRef.current}
+              onCancel={cancelVoiceInput}
+              onCycleLanguage={cycleVoiceLanguage}
+              onRestart={restartVoiceRecording}
+              onStop={stopNavigationVoiceRecording}
+              processingTranscript={voiceProcessingTranscript}
+              status={voiceStatus}
+              verbatim
+              windowHeight={windowHeight}
+            />
+          ) : null}
+        </QuickNotesScreen>}
 
         {backlogVisible && <BacklogScreen
           todos={todos}
@@ -28225,7 +28283,7 @@ function TodoApp() {
           </View>
         </Modal>
         ) : null}
-        {voiceStatus !== 'idle' && !createDrawerVisible ? (
+        {voiceStatus !== 'idle' && !createDrawerVisible && !quickNotesVisible ? (
           <VoiceListeningIndicator
             bottomInset={Platform.OS === 'android' ? 20 : 28}
             language={voiceLanguage}
@@ -28304,6 +28362,7 @@ const VoiceListeningIndicator = React.memo(function VoiceListeningIndicator({
   onStop,
   processingTranscript,
   status,
+  verbatim = false,
   windowHeight,
 }: {
   bottomInset: number;
@@ -28317,6 +28376,8 @@ const VoiceListeningIndicator = React.memo(function VoiceListeningIndicator({
   onStop: () => void;
   processingTranscript: string;
   status: 'preparing' | 'recording' | 'processing';
+  /** The words are saved as spoken, without creating a task. */
+  verbatim?: boolean;
   windowHeight: number;
 }) {
   const turkish = language === 'tr' || (language === 'auto' && DEVICE_PREFERS_TURKISH);
@@ -28435,7 +28496,9 @@ const VoiceListeningIndicator = React.memo(function VoiceListeningIndicator({
       ? ' · OpenAI'
       : '';
   const statusText = isProcessing
-    ? (turkish ? 'Görev hazırlanıyor' : 'Parsing task')
+    ? verbatim
+      ? (turkish ? 'Not kaydediliyor' : 'Saving note')
+      : (turkish ? 'Görev hazırlanıyor' : 'Parsing task')
     : isPreparing
       ? (turkish ? 'Mikrofon hazırlanıyor' : 'Preparing microphone')
       : liveState === 'live'
@@ -28535,7 +28598,11 @@ const VoiceListeningIndicator = React.memo(function VoiceListeningIndicator({
           ) : (
             <View style={styles.voiceListeningEmptyBody}>
               <Text style={styles.voiceListeningHintText}>
-                {isProcessing
+                {verbatim && isProcessing
+                  ? (turkish ? 'Ses yazıya çevriliyor' : 'Transcribing your words')
+                  : verbatim
+                  ? (turkish ? 'Konuşun, söyledikleriniz aynen kaydedilir' : 'Speak, your exact words are saved')
+                  : isProcessing
                   ? (turkish ? 'Ses yazıya çevrilip ayrıştırılıyor' : 'Transcribing and structuring your task')
                   : turkish
                     ? 'Konuşun — düzeltmek için “hayır o değil …” diyebilirsiniz'
@@ -28903,6 +28970,7 @@ const styles = StyleSheet.create({
   },
   voiceListeningSideLabel: {
     color: '#636B7A',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -28946,11 +29014,13 @@ const styles = StyleSheet.create({
   },
   voiceListeningPrimaryLabel: {
     color: '#C83737',
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: '700',
   },
   voiceListeningPrimaryLabelBusy: {
     color: THEME_ACCENT,
+    fontFamily: APP_FONT_FAMILY,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -31722,6 +31792,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     height: BOTTOM_NAV_PRIMARY_HEIGHT,
     justifyContent: 'space-around',
+    paddingHorizontal: 4,
   },
   bottomNavSeparator: {
     backgroundColor: THEME_DIVIDER,

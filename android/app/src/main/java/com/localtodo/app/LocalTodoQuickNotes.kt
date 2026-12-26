@@ -1,0 +1,130 @@
+package com.localtodo.app
+
+import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.os.Bundle
+import android.widget.Toast
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.core.DeviceEventManagerModule
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * Raw text the user dropped into Local Todo. It lives in native storage so text selected in another app can be saved
+ * without starting React.
+ */
+internal object QuickNoteStore {
+  private const val NOTES_KEY = "notes"
+
+  fun preferences(context: Context): SharedPreferences =
+    context.applicationContext.getSharedPreferences("local_todo_quick_notes", Context.MODE_PRIVATE)
+
+  /** Throws on unreadable data, so a later write can never replace notes that failed to load. */
+  @Synchronized
+  fun load(context: Context): List<JSONObject> {
+    val notes = JSONArray(preferences(context).getString(NOTES_KEY, null) ?: "[]")
+    return List(notes.length()) { notes.getJSONObject(it) }
+  }
+
+  @Synchronized
+  fun put(context: Context, id: String, text: String, source: String, createdAt: Long) {
+    require(text.isNotBlank()) { "The note is empty." }
+    val note = JSONObject().put("id", id).put("text", text).put("source", source).put("createdAt", createdAt)
+    save(context, load(context).filter { it.getString("id") != id } + note)
+  }
+
+  @Synchronized
+  fun remove(context: Context, id: String) = save(context, load(context).filter { it.getString("id") != id })
+
+  private fun save(context: Context, notes: List<JSONObject>) {
+    val saved = preferences(context).edit().putString(NOTES_KEY, JSONArray(notes).toString()).commit()
+    check(saved) { "Phone storage is unavailable." }
+  }
+}
+
+class QuickNotesModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  // SharedPreferences keeps only a weak reference, so the module must hold the listener.
+  private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    if (context.hasActiveReactInstance()) {
+      context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+        .emit("LocalTodoQuickNotesChanged", null)
+    }
+  }
+
+  override fun getName() = "LocalTodoQuickNotes"
+
+  override fun initialize() {
+    super.initialize()
+    QuickNoteStore.preferences(context).registerOnSharedPreferenceChangeListener(listener)
+  }
+
+  override fun invalidate() {
+    QuickNoteStore.preferences(context).unregisterOnSharedPreferenceChangeListener(listener)
+    super.invalidate()
+  }
+
+  @ReactMethod fun list(promise: Promise) = settle(promise) {
+    Arguments.createArray().apply {
+      QuickNoteStore.load(context).forEach { note ->
+        pushMap(Arguments.createMap().apply {
+          putString("id", note.getString("id"))
+          putString("text", note.getString("text"))
+          putString("source", note.getString("source"))
+          putDouble("createdAt", note.getLong("createdAt").toDouble())
+        })
+      }
+    }
+  }
+
+  @ReactMethod fun put(id: String, text: String, source: String, createdAt: Double, promise: Promise) = settle(promise) {
+    QuickNoteStore.put(context, id, text, source, createdAt.toLong())
+    null
+  }
+
+  @ReactMethod fun remove(id: String, promise: Promise) = settle(promise) {
+    QuickNoteStore.remove(context, id)
+    null
+  }
+
+  private fun settle(promise: Promise, action: () -> Any?) {
+    try {
+      promise.resolve(action())
+    } catch (error: Exception) {
+      promise.reject("quick_notes", error.message ?: "Quick notes are unavailable.", error)
+    }
+  }
+}
+
+/** Adds "Local to do" to the text selection menu of other apps. Saves the text and never opens a screen. */
+class SaveSelectionActivity : Activity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    val text = intent?.takeIf { it.action == Intent.ACTION_PROCESS_TEXT }
+      ?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+    if (!text.isNullOrBlank()) {
+      val message = try {
+        QuickNoteStore.put(this, UUID.randomUUID().toString(), text, "selection", System.currentTimeMillis())
+        R.string.quick_note_saved
+      } catch (_: Exception) {
+        R.string.quick_note_failed
+      }
+      Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+    }
+    finish()
+  }
+}
+
+class QuickNoteWidgetProvider : AppWidgetProvider() {
+  override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+    ids.forEach { LocalTodoWidgetUpdater.updateQuickNoteWidget(context, manager, it) }
+  }
+}

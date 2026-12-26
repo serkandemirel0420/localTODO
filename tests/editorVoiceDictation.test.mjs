@@ -19,6 +19,8 @@ function createEditor({ existing = true, content = '', liveText, recordedText } 
   const taskId = existing ? 'todo-42' : null;
   const draft = { title: 'Original title', content, tags: ['work'], date: ['Tomorrow'] };
   const alerts = [];
+  const savedNotes = [];
+  const liveOptions = [];
   const fallbackCalls = [];
   const live = { getPartial: () => '', finish: async () => liveText, close() {} };
   const voiceStatusRef = { current: 'idle' };
@@ -44,7 +46,8 @@ function createEditor({ existing = true, content = '', liveText, recordedText } 
     todosRef: { current: [] },
     collectListNodeLabels: () => [],
     normalizeTodoTags: (tags) => tags,
-    startLiveVoiceTranscription: () => live,
+    startLiveVoiceTranscription: (connection, language, options) => { liveOptions.push(options); return live; },
+    quickNotes: { addVoice: async (text) => { savedNotes.push(text); } },
     Keyboard: { dismiss() {} },
     PermissionsAndroid: { PERMISSIONS: { RECORD_AUDIO: 'record_audio' }, check: async () => true },
     NativeModules: { VoiceInput: {
@@ -62,7 +65,7 @@ function createEditor({ existing = true, content = '', liveText, recordedText } 
     fetchOpenAIVoiceTodo: () => assert.fail('Content dictation reached the task parser'),
   };
   const record = new Function(...Object.keys(bindings), `${source}\nreturn record;`)(...Object.values(bindings));
-  return { record, draft, alerts, fallbackCalls };
+  return { record, draft, alerts, fallbackCalls, savedNotes, liveOptions };
 }
 
 test('live mic in an existing editor appends content even if focus changes before stopping', async () => {
@@ -88,4 +91,27 @@ test('a new draft with Content focus fills content via the audio fallback', asyn
   assert.equal(editor.fallbackCalls.length, 1);
   assert.equal(editor.fallbackCalls[0][1], '/temp/voice.wav');
   assert.deepEqual(editor.alerts, []);
+});
+
+for (const [name, live, recorded] of [['live', true, false], ['audio fallback', false, true]]) {
+  test(`a quick note saves the exact ${name} words without parsing or touching an open draft`, async () => {
+    const spoken = 'Yarın saat dokuzda bankayı ara, öncelik yüksek. Search for milk.';
+    const editor = createEditor({ liveText: live ? spoken : null, recordedText: recorded ? spoken : undefined });
+    await editor.record('navigation', true, 'quick-note');
+    await editor.record('navigation', false);
+
+    assert.deepEqual(editor.savedNotes, [spoken]);
+    assert.deepEqual(editor.liveOptions, [undefined]);
+    assert.deepEqual(editor.draft, { title: 'Original title', content: '', tags: ['work'], date: ['Tomorrow'] });
+    assert.deepEqual(editor.alerts, []);
+  });
+}
+
+test('a quick note with no recognized speech saves nothing', async () => {
+  const editor = createEditor({ liveText: null, recordedText: ' ' });
+  await editor.record('navigation', true, 'quick-note');
+  await editor.record('navigation', false);
+
+  assert.deepEqual(editor.savedNotes, []);
+  assert.equal(editor.alerts.length, 1);
 });

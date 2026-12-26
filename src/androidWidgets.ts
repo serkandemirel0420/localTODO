@@ -63,6 +63,7 @@ export const syncAndroidWidgets = async (items: AndroidWidgetItem[]) => {
 export type AndroidWidgetRoute =
   | { kind: 'new-item' }
   | { kind: 'voice' }
+  | { kind: 'quick-note' }
   | { kind: 'latest'; todoId: string }
   | { kind: 'today'; todoId: string | null };
 
@@ -74,6 +75,7 @@ export const parseAndroidWidgetRoute = (url: string): AndroidWidgetRoute | null 
     }
 
     if (parsedUrl.pathname === '/voice') return { kind: 'voice' };
+    if (parsedUrl.pathname === '/quick-note') return { kind: 'quick-note' };
 
     if (parsedUrl.pathname === '/new-item') {
       return { kind: 'new-item' };

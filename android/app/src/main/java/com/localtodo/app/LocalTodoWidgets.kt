@@ -174,6 +174,14 @@ internal object LocalTodoWidgetUpdater {
     manager.updateAppWidget(appWidgetId, views)
   }
 
+  fun updateQuickNoteWidget(context: Context, manager: AppWidgetManager, appWidgetId: Int) {
+    val views = RemoteViews(context.packageName, R.layout.widget_quick_note)
+    views.setOnClickPendingIntent(
+      R.id.widget_quick_note_root, createAppPendingIntent(context, appWidgetId, "quick-note"),
+    )
+    manager.updateAppWidget(appWidgetId, views)
+  }
+
   fun updateLatestItemWidget(
     context: Context,
     manager: AppWidgetManager,
@@ -327,7 +335,7 @@ class LocalTodoWidgetModule(
 
 class LocalTodoWidgetPackage : ReactPackage {
   override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-    listOf(LocalTodoWidgetModule(reactContext))
+    listOf(LocalTodoWidgetModule(reactContext), QuickNotesModule(reactContext))
 
   override fun createViewManagers(
     reactContext: ReactApplicationContext,

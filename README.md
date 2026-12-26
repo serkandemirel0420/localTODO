@@ -233,6 +233,15 @@ In an existing task’s editor, you can say “set priority to low and add tag e
 
 For Android-wide controls, open **Settings → Voice input → Android Voice Access settings**. Set up the Android Voice Access shortcut to tap named buttons, select numbered controls, scroll, and type on any screen in a supported language. [Android Voice Access commands](https://support.google.com/accessibility/android/answer/6151854).
 
+#### Quick notes on Android
+
+**Notes** in the bottom bar opens text that is saved exactly as given. Nothing is parsed, so no task, date, or list is created.
+
+- Add the **Quick note** widget to the home screen. Tap it, speak, and tap **Done**.
+- Select text in another app and choose **Local to do** in the selection menu. The text is saved without leaving that app.
+
+Quick notes stay on the phone. They are not part of Google Drive backups or Firebase sync.
+
 #### Enable OpenAI voice on Firebase
 
 Use a Firebase project with billing enabled for Cloud Functions. From the repository root, install the function dependencies and sign in with the Firebase CLI.

@@ -3,6 +3,8 @@
   <string name="widget_voice_description">Open voice commands</string>
   <string name="widget_quick_note_name">Quick note</string>
   <string name="widget_quick_note_description">Speak and save your exact words</string>
+  <string name="quick_note_channel">Quick note reminders</string>
+  <string name="quick_note_stop">Stop reminding</string>
   <string name="save_selection_label">Local to do</string>
   <string name="quick_note_saved">Saved to Quick notes</string>
   <string name="quick_note_failed">Could not save to Quick notes</string>

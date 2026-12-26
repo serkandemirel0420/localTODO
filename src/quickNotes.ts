@@ -1,4 +1,4 @@
-import { DeviceEventEmitter, NativeModules } from 'react-native';
+import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 
 /** Text saved exactly as spoken or selected. It is never parsed into a todo. */
 export type QuickNote = {
@@ -6,12 +6,22 @@ export type QuickNote = {
   text: string;
   source: 'voice' | 'selection';
   createdAt: number;
+  /** Set while a reminder is repeating today. */
+  remindEvery?: number;
+  remindAt?: number;
 };
+
+export const QUICK_NOTE_REMINDER_MINUTES = [15, 30, 45, 60, 90, 120, 180, 240, 300] as const;
+
+export function formatReminderInterval(minutes: number) {
+  return minutes < 60 ? `${minutes} min` : `${minutes / 60} h`;
+}
 
 type QuickNotesNativeModule = {
   list: () => Promise<QuickNote[]>;
   put: (id: string, text: string, source: QuickNote['source'], createdAt: number) => Promise<null>;
   remove: (id: string) => Promise<null>;
+  setReminder: (id: string, everyMinutes: number) => Promise<null>;
 };
 
 const native = NativeModules.LocalTodoQuickNotes as QuickNotesNativeModule | undefined;
@@ -33,9 +43,19 @@ export const quickNotes = {
   },
   async restore(note: QuickNote) {
     await requireNative().put(note.id, note.text, note.source, note.createdAt);
+    if (note.remindEvery) await requireNative().setReminder(note.id, note.remindEvery);
   },
   async remove(id: string) {
     await requireNative().remove(id);
+  },
+  /** Remind every few minutes until midnight. Zero stops the reminder. */
+  async setReminder(id: string, everyMinutes: number) {
+    const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+    if (everyMinutes && Number(Platform.Version) >= 33 && !await PermissionsAndroid.check(permission)
+      && await PermissionsAndroid.request(permission) !== PermissionsAndroid.RESULTS.GRANTED) {
+      throw new Error('Allow notifications for Local Todo to get reminders.');
+    }
+    await requireNative().setReminder(id, everyMinutes);
   },
   /** Runs after any change, including text saved from another app's selection menu. */
   subscribe(listener: () => void) {

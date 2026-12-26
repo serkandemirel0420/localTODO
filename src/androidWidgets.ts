@@ -64,6 +64,7 @@ export type AndroidWidgetRoute =
   | { kind: 'new-item' }
   | { kind: 'voice' }
   | { kind: 'quick-note' }
+  | { kind: 'quick-notes' }
   | { kind: 'latest'; todoId: string }
   | { kind: 'today'; todoId: string | null };
 
@@ -76,6 +77,7 @@ export const parseAndroidWidgetRoute = (url: string): AndroidWidgetRoute | null 
 
     if (parsedUrl.pathname === '/voice') return { kind: 'voice' };
     if (parsedUrl.pathname === '/quick-note') return { kind: 'quick-note' };
+    if (parsedUrl.pathname === '/quick-notes') return { kind: 'quick-notes' };
 
     if (parsedUrl.pathname === '/new-item') {
       return { kind: 'new-item' };

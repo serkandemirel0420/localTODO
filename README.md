@@ -240,6 +240,9 @@ For Android-wide controls, open **Settings → Voice input → Android Voice Acc
 - Add the **Quick note** widget to the home screen. Tap it, speak, and tap **Done**.
 - Select text in another app and choose **Local to do** in the selection menu. The text is saved without leaving that app.
 
+Swipe a note left to delete it. Swipe it right to be reminded every 15 minutes to 5 hours until midnight. If midnight comes
+before the first reminder, it still arrives once. Tap **Stop reminding** on the notification to end it early.
+
 Quick notes stay on the phone. They are not part of Google Drive backups or Firebase sync.
 
 #### Enable OpenAI voice on Firebase

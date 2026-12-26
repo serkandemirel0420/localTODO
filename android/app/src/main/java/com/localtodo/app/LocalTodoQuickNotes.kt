@@ -43,7 +43,45 @@ internal object QuickNoteStore {
   }
 
   @Synchronized
-  fun remove(context: Context, id: String) = save(context, load(context).filter { it.getString("id") != id })
+  fun remove(context: Context, id: String) {
+    save(context, load(context).filter { it.getString("id") != id })
+    QuickNoteReminders.cancel(context, id)
+  }
+
+  /** Repeats for the rest of today. Zero minutes stops the reminder. */
+  @Synchronized
+  fun setReminder(context: Context, id: String, everyMinutes: Int) {
+    require(everyMinutes == 0 || everyMinutes in QuickNoteReminderPolicy.MINUTES) { "Unsupported reminder interval." }
+    val notes = load(context)
+    val note = notes.firstOrNull { it.getString("id") == id } ?: return QuickNoteReminders.cancel(context, id)
+    if (everyMinutes == 0) {
+      clearReminder(note)
+    } else {
+      val now = System.currentTimeMillis()
+      note.put("remindEvery", everyMinutes).put("remindAt", now + everyMinutes * 60_000L)
+        .put("remindUntil", QuickNoteReminderPolicy.until(now, everyMinutes))
+    }
+    save(context, notes)
+    QuickNoteReminders.cancel(context, id)
+    QuickNoteReminders.arm(context, note)
+  }
+
+  @Synchronized
+  fun fireReminder(context: Context, id: String) {
+    val notes = load(context)
+    val note = notes.firstOrNull { it.getString("id") == id && it.has("remindAt") } ?: return
+    val now = System.currentTimeMillis()
+    if (note.getLong("remindAt") > now) return QuickNoteReminders.arm(context, note)
+    val next = QuickNoteReminderPolicy.next(
+      note.getLong("remindAt"), note.getInt("remindEvery"), note.getLong("remindUntil"), now,
+    )
+    if (next == null) clearReminder(note) else note.put("remindAt", next)
+    save(context, notes)
+    QuickNoteReminders.arm(context, note)
+    QuickNoteReminders.notify(context, note)
+  }
+
+  private fun clearReminder(note: JSONObject) = listOf("remindEvery", "remindAt", "remindUntil").forEach { note.remove(it) }
 
   private fun save(context: Context, notes: List<JSONObject>) {
     val saved = preferences(context).edit().putString(NOTES_KEY, JSONArray(notes).toString()).commit()
@@ -80,6 +118,10 @@ class QuickNotesModule(private val context: ReactApplicationContext) : ReactCont
           putString("text", note.getString("text"))
           putString("source", note.getString("source"))
           putDouble("createdAt", note.getLong("createdAt").toDouble())
+          if (note.has("remindAt")) {
+            putInt("remindEvery", note.getInt("remindEvery"))
+            putDouble("remindAt", note.getLong("remindAt").toDouble())
+          }
         })
       }
     }
@@ -92,6 +134,11 @@ class QuickNotesModule(private val context: ReactApplicationContext) : ReactCont
 
   @ReactMethod fun remove(id: String, promise: Promise) = settle(promise) {
     QuickNoteStore.remove(context, id)
+    null
+  }
+
+  @ReactMethod fun setReminder(id: String, everyMinutes: Double, promise: Promise) = settle(promise) {
+    QuickNoteStore.setReminder(context, id, everyMinutes.toInt())
     null
   }
 

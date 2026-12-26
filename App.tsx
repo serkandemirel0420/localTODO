@@ -10644,11 +10644,11 @@ function TodoApp() {
     }
     lastHandledWidgetUrlRef.current = { timestamp: now, url };
 
-    if (route.kind === 'quick-note') {
+    if (route.kind === 'quick-note' || route.kind === 'quick-notes') {
       // This screen opens above everything else, so an open draft stays untouched beneath it.
       Keyboard.dismiss();
       setQuickNotesVisible(true);
-      setVoiceWidgetPrompt('quick-note');
+      if (route.kind === 'quick-note') setVoiceWidgetPrompt('quick-note');
       return;
     }
     setQuickNotesVisible(false);

@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Modal, Platform, Pressable, SafeAreaView, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { quickNotes, type QuickNote } from '../quickNotes';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Modal, Platform, Pressable, SafeAreaView, Share, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { FlatList, GestureHandlerRootView, Swipeable, TouchableOpacity as GestureTouchableOpacity } from 'react-native-gesture-handler';
+import { formatReminderInterval, quickNotes, type QuickNote } from '../quickNotes';
+import { QuickNoteReminderModal } from './QuickNoteReminderModal';
 import {
   APP_FONT_FAMILY,
   FONT_SEMIBOLD,
@@ -28,6 +30,67 @@ const formatCreatedAt = (createdAt: number) => new Date(createdAt).toLocaleStrin
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
 });
 
+const formatTime = (time: number) => new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+function QuickNoteRow({ note, onDelete, onRemind }: { note: QuickNote; onDelete: () => void; onRemind: () => void }) {
+  const swipe = useRef<Swipeable>(null);
+  return (
+    <Swipeable
+      ref={swipe}
+      containerStyle={styles.swipeShell}
+      leftThreshold={56}
+      onSwipeableOpen={(side) => {
+        if (side !== 'left') return;
+        swipe.current?.close();
+        onRemind();
+      }}
+      overshootLeft={false}
+      overshootRight={false}
+      renderLeftActions={() => (
+        <View style={[styles.action, styles.remindAction]}>
+          <Ionicons name="alarm-outline" size={22} color={THEME_ACCENT} />
+          <Text style={[styles.actionText, styles.remindText]}>Remind</Text>
+        </View>
+      )}
+      renderRightActions={() => (
+        <GestureTouchableOpacity
+          accessibilityRole="button"
+          accessibilityLabel="Delete note"
+          containerStyle={styles.actionContainer}
+          onPress={onDelete}
+          style={[styles.action, styles.deleteAction]}
+        >
+          <Ionicons name="trash-outline" size={22} color="#FFFFFF" />
+          <Text style={styles.actionText}>Delete</Text>
+        </GestureTouchableOpacity>
+      )}
+      rightThreshold={40}
+    >
+      <Pressable
+        accessibilityActions={[{ name: 'remind', label: 'Set reminder' }, { name: 'delete', label: 'Delete note' }]}
+        onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'delete' ? onDelete() : onRemind())}
+        accessibilityHint="Hold to share or copy"
+        onLongPress={() => { Share.share({ message: note.text }).catch(() => undefined); }}
+        style={styles.card}
+      >
+        <Text style={styles.noteText}>{note.text}</Text>
+        <View style={styles.cardFooter}>
+          <Ionicons name={SOURCES[note.source].icon} size={14} color={THEME_TEXT_TERTIARY} />
+          <Text style={styles.meta}>{`${SOURCES[note.source].label} · ${formatCreatedAt(note.createdAt)}`}</Text>
+        </View>
+        {note.remindEvery && note.remindAt ? (
+          <View style={styles.reminder}>
+            <Ionicons name="alarm-outline" size={14} color={THEME_ACCENT} />
+            <Text style={styles.reminderText}>
+              {`Every ${formatReminderInterval(note.remindEvery)} · next ${formatTime(note.remindAt)}`}
+            </Text>
+          </View>
+        ) : null}
+      </Pressable>
+    </Swipeable>
+  );
+}
+
 export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }: {
   /** The voice sheet, which must be inside this modal to appear above it. */
   children?: React.ReactNode;
@@ -37,6 +100,7 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
 }) {
   const [notes, setNotes] = useState<QuickNote[] | null>(null);
   const [deleted, setDeleted] = useState<QuickNote | null>(null);
+  const [reminderNote, setReminderNote] = useState<QuickNote | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -61,8 +125,15 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
     quickNotes.restore(note).then(() => setDeleted(null)).catch(() => setError('Could not restore the note. Try again.'));
   };
 
+  const saveReminder = (note: QuickNote, everyMinutes: number) => {
+    setReminderNote(null);
+    quickNotes.setReminder(note.id, everyMinutes).then(() => setError(''))
+      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not set the reminder. Try again.'));
+  };
+
   return (
     <Modal visible animationType="slide" onRequestClose={onClose}>
+      <GestureHandlerRootView style={styles.flex}>
       <SafeAreaView style={styles.root}>
         <StatusBar barStyle="dark-content" />
         <View style={styles.header}>
@@ -95,17 +166,9 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
                 </Text>
               </View>
             )}
+            ListFooterComponent={notes.length ? <Text style={styles.hint}>Swipe right to remind, left to delete. Hold to share.</Text> : null}
             renderItem={({ item }) => (
-              <View style={styles.card}>
-                <Text selectable style={styles.noteText}>{item.text}</Text>
-                <View style={styles.cardFooter}>
-                  <Ionicons name={SOURCES[item.source].icon} size={14} color={THEME_TEXT_TERTIARY} />
-                  <Text style={styles.meta}>{`${SOURCES[item.source].label} · ${formatCreatedAt(item.createdAt)}`}</Text>
-                  <Pressable accessibilityRole="button" accessibilityLabel="Delete note" hitSlop={8} onPress={() => deleteNote(item)} style={styles.delete}>
-                    <Ionicons name="trash-outline" size={18} color={THEME_TEXT_SECONDARY} />
-                  </Pressable>
-                </View>
-              </View>
+              <QuickNoteRow note={item} onDelete={() => deleteNote(item)} onRemind={() => setReminderNote(item)} />
             )}
             style={styles.flex}
           />
@@ -124,7 +187,15 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
           </Pressable>
         </View>
         {children}
+        {reminderNote ? (
+          <QuickNoteReminderModal
+            note={reminderNote}
+            onClose={() => setReminderNote(null)}
+            onConfirm={(everyMinutes) => saveReminder(reminderNote, everyMinutes)}
+          />
+        ) : null}
       </SafeAreaView>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -145,7 +216,16 @@ const styles = StyleSheet.create({
   noteText: { fontFamily: APP_FONT_FAMILY, color: THEME_TEXT_BODY, fontSize: 15.5, lineHeight: 23 },
   cardFooter: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 8 },
   meta: { flex: 1, fontFamily: APP_FONT_FAMILY, color: THEME_TEXT_TERTIARY, fontSize: 12, includeFontPadding: false },
-  delete: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  reminder: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 7 },
+  reminderText: { fontFamily: APP_FONT_FAMILY, color: THEME_ACCENT, fontSize: 12.5, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
+  swipeShell: { borderRadius: RADIUS_LG, overflow: 'hidden' },
+  actionContainer: { height: '100%' },
+  action: { width: 88, height: '100%', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  deleteAction: { backgroundColor: THEME_DANGER },
+  remindAction: { backgroundColor: THEME_ACCENT_SOFT },
+  actionText: { fontFamily: APP_FONT_FAMILY, color: '#FFFFFF', fontSize: 12, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
+  remindText: { color: THEME_ACCENT },
+  hint: { fontFamily: APP_FONT_FAMILY, color: THEME_TEXT_TERTIARY, fontSize: 12, textAlign: 'center', marginTop: 6 },
   emptyList: { flexGrow: 1, justifyContent: 'center' },
   empty: { alignItems: 'center', paddingHorizontal: 40 },
   emptyTitle: { fontFamily: APP_FONT_FAMILY, color: THEME_TEXT, fontWeight: FONT_SEMIBOLD, fontSize: 19, marginTop: 14 },

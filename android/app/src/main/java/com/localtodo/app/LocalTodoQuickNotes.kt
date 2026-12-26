@@ -42,6 +42,15 @@ internal object QuickNoteStore {
     save(context, load(context).filter { it.getString("id") != id } + note)
   }
 
+  /** Changes only the text, so the date and a running reminder stay. */
+  @Synchronized
+  fun edit(context: Context, id: String, text: String) {
+    require(text.isNotBlank()) { "The note is empty." }
+    val notes = load(context)
+    notes.first { it.getString("id") == id }.put("text", text)
+    save(context, notes)
+  }
+
   @Synchronized
   fun remove(context: Context, id: String) {
     save(context, load(context).filter { it.getString("id") != id })
@@ -129,6 +138,11 @@ class QuickNotesModule(private val context: ReactApplicationContext) : ReactCont
 
   @ReactMethod fun put(id: String, text: String, source: String, createdAt: Double, promise: Promise) = settle(promise) {
     QuickNoteStore.put(context, id, text, source, createdAt.toLong())
+    null
+  }
+
+  @ReactMethod fun edit(id: String, text: String, promise: Promise) = settle(promise) {
+    QuickNoteStore.edit(context, id, text)
     null
   }
 

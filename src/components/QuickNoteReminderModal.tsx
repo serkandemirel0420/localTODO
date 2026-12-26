@@ -139,7 +139,7 @@ const styles = StyleSheet.create({
   },
   intervalCell: {
     padding: 4,
-    width: '33.33%',
+    width: '25%',
   },
   intervalButton: {
     alignItems: 'center',

@@ -1,6 +1,6 @@
 import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 'react-native';
 
-/** Text saved exactly as spoken or selected. It is never parsed into a todo. */
+/** Text saved exactly as spoken or selected, until the user edits it. It is never parsed into a todo. */
 export type QuickNote = {
   id: string;
   text: string;
@@ -11,7 +11,9 @@ export type QuickNote = {
   remindAt?: number;
 };
 
-export const QUICK_NOTE_REMINDER_MINUTES = [15, 30, 45, 60, 90, 120, 180, 240, 300] as const;
+export const QUICK_NOTE_REMINDER_MINUTES = [
+  15, 30, 45, 60, 90, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720,
+] as const;
 
 export function formatReminderInterval(minutes: number) {
   return minutes < 60 ? `${minutes} min` : `${minutes / 60} h`;
@@ -20,6 +22,7 @@ export function formatReminderInterval(minutes: number) {
 type QuickNotesNativeModule = {
   list: () => Promise<QuickNote[]>;
   put: (id: string, text: string, source: QuickNote['source'], createdAt: number) => Promise<null>;
+  edit: (id: string, text: string) => Promise<null>;
   remove: (id: string) => Promise<null>;
   setReminder: (id: string, everyMinutes: number) => Promise<null>;
 };
@@ -44,6 +47,9 @@ export const quickNotes = {
   async restore(note: QuickNote) {
     await requireNative().put(note.id, note.text, note.source, note.createdAt);
     if (note.remindEvery) await requireNative().setReminder(note.id, note.remindEvery);
+  },
+  async edit(id: string, text: string) {
+    await requireNative().edit(id, text);
   },
   async remove(id: string) {
     await requireNative().remove(id);

@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Platform, Pressable, SafeAreaView, Share, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { FlatList, GestureHandlerRootView, Swipeable, TouchableOpacity as GestureTouchableOpacity } from 'react-native-gesture-handler';
 import { formatReminderInterval, quickNotes, type QuickNote } from '../quickNotes';
+import { QuickNoteEditor } from './QuickNoteEditor';
 import { QuickNoteReminderModal } from './QuickNoteReminderModal';
 import {
   APP_FONT_FAMILY,
@@ -33,18 +34,21 @@ const formatCreatedAt = (createdAt: number) => new Date(createdAt).toLocaleStrin
 
 const formatTime = (time: number) => new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
-function QuickNoteRow({ note, onDelete, onRemind }: { note: QuickNote; onDelete: () => void; onRemind: () => void }) {
+function QuickNoteRow({ note, onDelete, onEdit, onRemind }: {
+  note: QuickNote;
+  onDelete: () => void;
+  onEdit: () => void;
+  onRemind: () => void;
+}) {
   const swipe = useRef<Swipeable>(null);
   return (
     <Swipeable
       ref={swipe}
       containerStyle={styles.swipeShell}
-      leftThreshold={56}
-      onSwipeableOpen={(side) => {
-        if (side !== 'left') return;
-        swipe.current?.close();
-        onRemind();
-      }}
+      leftThreshold={40}
+      onSwipeableOpen={(side) => { if (side === 'left') swipe.current?.close(); }}
+      // Runs when the finger lifts. onSwipeableOpen waits for the row to stop moving, which feels slow.
+      onSwipeableWillOpen={(side) => { if (side === 'left') onRemind(); }}
       overshootLeft={false}
       overshootRight={false}
       renderLeftActions={() => (
@@ -70,8 +74,9 @@ function QuickNoteRow({ note, onDelete, onRemind }: { note: QuickNote; onDelete:
       <Pressable
         accessibilityActions={[{ name: 'remind', label: 'Set reminder' }, { name: 'delete', label: 'Delete note' }]}
         onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'delete' ? onDelete() : onRemind())}
-        accessibilityHint="Hold to share or copy"
+        accessibilityHint="Tap to edit, hold to share or copy"
         onLongPress={() => { Share.share({ message: note.text }).catch(() => undefined); }}
+        onPress={onEdit}
         style={styles.card}
       >
         <Text style={styles.noteText}>{note.text}</Text>
@@ -101,6 +106,7 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
 }) {
   const [notes, setNotes] = useState<QuickNote[] | null>(null);
   const [deleted, setDeleted] = useState<QuickNote | null>(null);
+  const [editingNote, setEditingNote] = useState<QuickNote | null>(null);
   const [reminderNote, setReminderNote] = useState<QuickNote | null>(null);
   const [error, setError] = useState('');
 
@@ -167,9 +173,14 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
                 </Text>
               </View>
             )}
-            ListFooterComponent={notes.length ? <Text style={styles.hint}>Swipe right to remind, left to delete. Hold to share.</Text> : null}
+            ListFooterComponent={notes.length ? <Text style={styles.hint}>Tap to edit, hold to share. Swipe right to remind, left to delete.</Text> : null}
             renderItem={({ item }) => (
-              <QuickNoteRow note={item} onDelete={() => deleteNote(item)} onRemind={() => setReminderNote(item)} />
+              <QuickNoteRow
+                note={item}
+                onDelete={() => deleteNote(item)}
+                onEdit={() => setEditingNote(item)}
+                onRemind={() => setReminderNote(item)}
+              />
             )}
             style={styles.flex}
           />
@@ -188,6 +199,7 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
           </Pressable>
         </View>
         {children}
+        {editingNote ? <QuickNoteEditor note={editingNote} onClose={() => setEditingNote(null)} /> : null}
         {reminderNote ? (
           <QuickNoteReminderModal
             note={reminderNote}

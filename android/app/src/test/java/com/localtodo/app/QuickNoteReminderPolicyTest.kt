@@ -22,6 +22,12 @@ class QuickNoteReminderPolicyTest {
     assertNull(QuickNoteReminderPolicy.next(at(11, 3, 0), 300, until, at(11, 3, 0)))
   }
 
+  @Test fun twelveHoursRepeatsOnlyWhenItFitsToday() {
+    val until = QuickNoteReminderPolicy.until(at(10, 9, 0), 720)
+    assertEquals(at(11, 0, 0) - 1, until)
+    assertNull(QuickNoteReminderPolicy.next(at(10, 21, 0), 720, until, at(10, 21, 0)))
+  }
+
   @Test fun skipsMissedRemindersWithoutShiftingTheRest() {
     val until = QuickNoteReminderPolicy.until(at(10, 9, 0), 15)
     assertEquals(at(10, 11, 15), QuickNoteReminderPolicy.next(at(10, 9, 15), 15, until, at(10, 11, 7)))

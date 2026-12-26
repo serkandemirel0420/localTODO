@@ -17,7 +17,7 @@ import java.util.Calendar
 
 /** Decides when a quick note reminder fires. It repeats until midnight, and always fires at least once. */
 internal object QuickNoteReminderPolicy {
-  val MINUTES = 15..300
+  val MINUTES = 15..720
 
   fun until(now: Long, everyMinutes: Int): Long {
     val midnight = Calendar.getInstance().apply {

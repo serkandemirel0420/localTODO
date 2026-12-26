@@ -151,15 +151,22 @@ class QuickNotesModule(private val context: ReactApplicationContext) : ReactCont
   }
 }
 
-/** Adds "Local to do" to the text selection menu of other apps. Saves the text and never opens a screen. */
+/**
+ * Adds "Local to do" to the text selection menu and the share sheet. Apps that draw their own selection menu often offer
+ * only Share. Saves the text and never opens a screen.
+ */
 class SaveSelectionActivity : Activity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    val text = intent?.takeIf { it.action == Intent.ACTION_PROCESS_TEXT }
-      ?.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+    val shared = intent?.action == Intent.ACTION_SEND
+    val text = when (intent?.action) {
+      Intent.ACTION_PROCESS_TEXT -> intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)
+      Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
+      else -> null
+    }?.toString()
     if (!text.isNullOrBlank()) {
       val message = try {
-        QuickNoteStore.put(this, UUID.randomUUID().toString(), text, "selection", System.currentTimeMillis())
+        QuickNoteStore.put(this, UUID.randomUUID().toString(), text, if (shared) "share" else "selection", System.currentTimeMillis())
         R.string.quick_note_saved
       } catch (_: Exception) {
         R.string.quick_note_failed

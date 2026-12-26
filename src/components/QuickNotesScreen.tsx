@@ -24,6 +24,7 @@ import {
 const SOURCES = {
   voice: { icon: 'mic-outline', label: 'Voice' },
   selection: { icon: 'text-outline', label: 'Selected text' },
+  share: { icon: 'share-social-outline', label: 'Shared' },
 } as const;
 
 const formatCreatedAt = (createdAt: number) => new Date(createdAt).toLocaleString(undefined, {
@@ -162,7 +163,7 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
                 <Ionicons name="document-text-outline" size={46} color={THEME_TEXT_TERTIARY} />
                 <Text style={styles.emptyTitle}>Nothing here yet</Text>
                 <Text style={styles.emptyText}>
-                  Tap the microphone and speak, or select text in any app and choose “Local to do”.
+                  Tap the microphone and speak, or select text in any app and choose “Local to do” in the menu or under Share.
                 </Text>
               </View>
             )}

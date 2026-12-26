@@ -4,7 +4,7 @@ import { DeviceEventEmitter, NativeModules, PermissionsAndroid, Platform } from 
 export type QuickNote = {
   id: string;
   text: string;
-  source: 'voice' | 'selection';
+  source: 'voice' | 'selection' | 'share';
   createdAt: number;
   /** Set while a reminder is repeating today. */
   remindEvery?: number;

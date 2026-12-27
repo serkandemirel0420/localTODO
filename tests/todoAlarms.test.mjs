@@ -121,6 +121,15 @@ test('all calendar routine types created at night move to 07:00 when quiet hours
   }
 });
 
+test('15 and 30 minute routines repeat with one timer each', async () => {
+  const h = createHarness();
+  await h.alarms.reconcileTodoAlarms([routine('a', '15min'), routine('b', '30min')]);
+  assert.deepEqual([...h.requests.values()].map(({ content, trigger }) => [content.subtitle, trigger.type, trigger.seconds, trigger.repeats]), [
+    ['Every 15 minutes', 'TIME_INTERVAL', 900, true],
+    ['Every 30 minutes', 'TIME_INTERVAL', 1800, true],
+  ]);
+});
+
 test('without exact access routines still schedule using Android fallback and remove nighttime slots', async () => {
   const h = createHarness({ exactAccess: false });
   const id = 'local-todo:todo-alarm:a:habit:0';

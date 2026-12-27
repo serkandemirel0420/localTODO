@@ -101,6 +101,7 @@ import {
 } from './src/components/ReminderTimeModal';
 import { RoutineLogsScreen } from './src/components/RoutineLogsScreen';
 import { BacklogScreen } from './src/components/BacklogScreen';
+import { FocusGlow } from './src/components/FocusGlow';
 import { QuickNotesScreen } from './src/components/QuickNotesScreen';
 import { quickNotes } from './src/quickNotes';
 import { normalizeRoutineLogs } from './src/routineLogs';
@@ -6282,8 +6283,10 @@ function TodoApp() {
   const [collapsedNotificationSections, setCollapsedNotificationSections] =
     useState<Set<NotificationLogSectionKey>>(new Set());
   const [routineNotificationsCollapsed, setRoutineNotificationsCollapsed] = useState(false);
-  const [focusedRoutineId, setFocusedRoutineId] = useState<string | null>(null);
+  const [focusedRoutine, setFocusedRoutine] = useState<{ id: string; at: number } | null>(null);
   const pendingRoutineFocusRef = useRef<string | null>(null);
+  const routineRowLayoutsRef = useRef(new Map<string, { y: number; height: number }>());
+  const focusRoutineInListRef = useRef<(id: string) => void>(() => undefined);
   const [notificationHistoryCollapsed, setNotificationHistoryCollapsed] = useState(false);
   const [notificationLogLoaded, setNotificationLogLoaded] = useState(false);
   const [firebaseInitialSyncReady, setFirebaseInitialSyncReady] = useState(
@@ -6379,6 +6382,7 @@ function TodoApp() {
   const [navTab, setNavTab] = useState<NavTab | null>(null);
   const [backlogVisible, setBacklogVisible] = useState(false);
   const [quickNotesVisible, setQuickNotesVisible] = useState(false);
+  const [quickNoteFocus, setQuickNoteFocus] = useState<{ id: string; at: number } | null>(null);
   const [backlogResumeId, setBacklogResumeId] = useState<string | null>(null);
   const editorReturnRef = useRef<{ kind: 'routine' | 'backlog'; id: string } | null>(null);
   const [menuMode, setMenuMode] = useState<MenuMode | null>(null);
@@ -6705,7 +6709,7 @@ function TodoApp() {
   const loadedRef = useRef(loaded);
   const settingsLoadedRef = useRef(settingsLoaded);
   const pendingDeleteIdsRef = useRef<Set<string>>(pendingDeleteIds);
-  const pendingTodoAlarmOpenIdRef = useRef<{ id: string; fromWidget: boolean } | null>(null);
+  const pendingTodoAlarmOpenIdRef = useRef<{ id: string; fromWidget: boolean; fromTray: boolean } | null>(null);
   const [alarmDetailModal, setAlarmDetailModal] = useState(false);
   const pendingWidgetNewItemOpenRef = useRef(false);
   const pendingWidgetLatestModalTodoIdRef = useRef<string | null>(null);
@@ -9745,9 +9749,9 @@ function TodoApp() {
     triggerSubtleHaptic();
   }, []);
 
-  const openTodoAlarmDetail = useCallback((id: string, fromWidget = false) => {
+  const openTodoAlarmDetail = useCallback((id: string, fromWidget = false, fromTray = false) => {
     if (!loadedRef.current) {
-      pendingTodoAlarmOpenIdRef.current = { id, fromWidget };
+      pendingTodoAlarmOpenIdRef.current = { id, fromWidget, fromTray };
       return;
     }
 
@@ -9786,7 +9790,17 @@ function TodoApp() {
       setNavTab(null);
     }
 
+    // Leave a draft or an open panel mounted beneath the notification.
+    const needsModal = !fromWidget && (createDrawerVisibleRef.current || routineLogsTodoId !== null ||
+      backlogVisible || settingsModalVisible || filterConfigModalVisible || listMenuOpen ||
+      latestWidgetModalTodoId !== null || datePickerVisible || presetSaveModalVisible ||
+      habitReminderModalVisible || repeatReminderModalVisible || googleDriveBackupPicker !== null);
     if (isRoutine) {
+      if (fromTray && !needsModal && !todo.done) {
+        setActiveTodoDetailId(null);
+        focusRoutineInListRef.current(id);
+        return;
+      }
       if (fromWidget) {
         setActiveTodoDetailId(null);
         setActiveTodoMenuId(null);
@@ -9799,11 +9813,6 @@ function TodoApp() {
     }
 
     if (!fromWidget && createDrawerVisibleRef.current && createDrawerEditingTodoIdRef.current === id) return;
-    // Leave a draft or an open panel mounted beneath the notification.
-    const needsModal = !fromWidget && (createDrawerVisibleRef.current || routineLogsTodoId !== null ||
-      backlogVisible || settingsModalVisible || filterConfigModalVisible || listMenuOpen ||
-      latestWidgetModalTodoId !== null || datePickerVisible || presetSaveModalVisible ||
-      habitReminderModalVisible || repeatReminderModalVisible || googleDriveBackupPicker !== null);
     if (!todo.done && !needsModal) {
       openTodoEditor(todo);
       return;
@@ -9872,7 +9881,7 @@ function TodoApp() {
 
     const pending = pendingTodoAlarmOpenIdRef.current;
     if (pending) {
-      openTodoAlarmDetail(pending.id, pending.fromWidget);
+      openTodoAlarmDetail(pending.id, pending.fromWidget, pending.fromTray);
     }
   }, [loaded, openTodoAlarmDetail, todos]);
 
@@ -9883,7 +9892,7 @@ function TodoApp() {
     let alive = true;
     const openTodo = (todoId: string) => {
       if (alive) {
-        openTodoAlarmDetailRef.current(todoId);
+        openTodoAlarmDetailRef.current(todoId, false, true);
       }
     };
 
@@ -10648,6 +10657,7 @@ function TodoApp() {
       // This screen opens above everything else, so an open draft stays untouched beneath it.
       Keyboard.dismiss();
       setQuickNotesVisible(true);
+      setQuickNoteFocus(route.kind === 'quick-notes' && route.noteId ? { id: route.noteId, at: now } : null);
       if (route.kind === 'quick-note') setVoiceWidgetPrompt('quick-note');
       return;
     }
@@ -19061,23 +19071,29 @@ function TodoApp() {
     todoSelectMode,
   ]);
 
+  focusRoutineInListRef.current = (id) => {
+    routineLogTapGateRef.current.reset();
+    pendingRoutineFocusRef.current = id;
+    setFocusedRoutine({ id, at: Date.now() });
+    setRoutineNotificationsCollapsed(false);
+    // Pressing the tab again would close the page.
+    if (navTab !== 'notifications') handleNavTabPress('notifications');
+  };
+
   const openPresetTodoDetail = useCallback((id: string, initialField: CreateDrawerFocusedField = 'title') => {
     const todo = todos.find((item) => item.id === id);
     if (!todo || todo.done || pendingDeleteIds.has(id) || !hasTodoHabitInterval(todo.filters.reminder)) {
       openTodoDetailModal(id, initialField);
       return;
     }
-    routineLogTapGateRef.current.reset();
-    pendingRoutineFocusRef.current = id;
-    setFocusedRoutineId(id);
-    setRoutineNotificationsCollapsed(false);
-    handleNavTabPress('notifications');
-  }, [handleNavTabPress, openTodoDetailModal, pendingDeleteIds, todos]);
+    focusRoutineInListRef.current(id);
+  }, [openTodoDetailModal, pendingDeleteIds, todos]);
 
   useEffect(() => {
     if (navTab !== 'notifications') {
       pendingRoutineFocusRef.current = null;
-      setFocusedRoutineId(null);
+      routineRowLayoutsRef.current.clear();
+      setFocusedRoutine(null);
     }
   }, [navTab]);
 
@@ -21636,6 +21652,22 @@ function TodoApp() {
       ))
   ), [pendingDeleteIds, todos]);
 
+  const centerFocusedRoutine = () => {
+    const id = pendingRoutineFocusRef.current;
+    const row = id ? routineRowLayoutsRef.current.get(id) : undefined;
+    if (!row) return;
+    pendingRoutineFocusRef.current = null;
+    const viewportHeight = todoListFrameHeight || windowHeight;
+    notificationListRef.current?.scrollToOffset({
+      animated: true,
+      offset: Math.max(0, 12 + detailOneHandedSpace + 24 + row.y - (viewportHeight - row.height) / 2),
+    });
+  };
+  const centerFocusedRoutineRef = useRef(centerFocusedRoutine);
+  centerFocusedRoutineRef.current = centerFocusedRoutine;
+  // onLayout centers the first time. This covers a list that is already open.
+  useEffect(() => { centerFocusedRoutineRef.current(); }, [focusedRoutine]);
+
   const toggleNotificationSection = useCallback((sectionKey: NotificationLogSectionKey) => {
     setCollapsedNotificationSections((current) => {
       const next = new Set(current);
@@ -23007,16 +23039,11 @@ function TodoApp() {
                           <View
                             key={todo.id}
                             onLayout={(event) => {
-                              if (pendingRoutineFocusRef.current !== todo.id) return;
-                              const rowY = event.nativeEvent.layout.y;
-                              setTimeout(() => {
-                                if (pendingRoutineFocusRef.current !== todo.id) return;
-                                notificationListRef.current?.scrollToOffset({
-                                  animated: true,
-                                  offset: Math.max(0, 12 + detailOneHandedSpace + 24 + rowY - 24),
-                                });
-                                pendingRoutineFocusRef.current = null;
-                              }, 200);
+                              const { height, y } = event.nativeEvent.layout;
+                              routineRowLayoutsRef.current.set(todo.id, { height, y });
+                              if (pendingRoutineFocusRef.current === todo.id) {
+                                setTimeout(() => centerFocusedRoutineRef.current(), 200);
+                              }
                             }}
                           >
                           <Swipeable
@@ -23043,7 +23070,7 @@ function TodoApp() {
                               </View>
                             )}
                           >
-                            <View style={[styles.routineNotificationRow, focusedRoutineId === todo.id && styles.routineNotificationRowFocused]}>
+                            <View style={styles.routineNotificationRow}>
                               <Pressable
                                 accessibilityHint="Swipe left to reveal Delete."
                                 accessibilityLabel={`${todo.text}. ${formatHabitIntervalLabel(
@@ -23113,6 +23140,7 @@ function TodoApp() {
                                   size={20}
                                 />
                               </Pressable>
+                              {focusedRoutine?.id === todo.id ? <FocusGlow key={focusedRoutine.at} radius={CARD_BORDER_RADIUS} /> : null}
                             </View>
                           </Swipeable>
                           </View>
@@ -23325,7 +23353,7 @@ function TodoApp() {
                 accessibilityHint="Shows text saved exactly as you spoke or selected it"
                 accessibilityLabel="Quick notes"
                 accessibilityState={{ selected: quickNotesVisible }}
-                onPress={() => { Keyboard.dismiss(); setQuickNotesVisible(true); }}
+                onPress={() => { Keyboard.dismiss(); setQuickNoteFocus(null); setQuickNotesVisible(true); }}
                 style={({ pressed }) => [styles.bottomNavItem, pressed && styles.bottomNavItemPressed]}
               >
                 <Ionicons color={quickNotesVisible ? NAV_ACCENT : NAV_ICON_INACTIVE} name="document-text-outline" size={23} />
@@ -25740,6 +25768,7 @@ function TodoApp() {
         />
 
         {quickNotesVisible && <QuickNotesScreen
+          focus={quickNoteFocus}
           recordDisabled={!voiceConnectionReady || voiceStatus !== 'idle'}
           onClose={() => {
             setVoiceWidgetPrompt(false);
@@ -31958,10 +31987,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     minHeight: 62,
     overflow: 'hidden',
-  },
-  routineNotificationRowFocused: {
-    borderColor: THEME_ACCENT,
-    borderWidth: 1.5,
   },
   routineNotificationRowMain: {
     alignItems: 'center',

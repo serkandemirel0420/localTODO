@@ -242,7 +242,8 @@ For Android-wide controls, open **Settings → Voice input → Android Voice Acc
   On Samsung phones, first turn it on under **Manage apps** in the same menu.
 - If an app has its own selection menu, such as Claude, choose **Share** and then **Local to do**.
 
-Tap a note to edit it. Swipe a note left to delete it. Swipe it right to be reminded every 15 minutes to 12 hours until midnight. If midnight comes
+Swipe a note left to give it a point. Sort by **Points** or **Latest**. Tap a note to edit it, take a
+point back, or delete it. Swipe it right to be reminded every 15 minutes to 12 hours until midnight. If midnight comes
 before the first reminder, it still arrives once. Tap **Stop reminding** on the notification to end it early.
 
 Quick notes stay on the phone. They are not part of Google Drive backups or Firebase sync.

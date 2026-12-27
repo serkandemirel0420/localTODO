@@ -6,6 +6,7 @@ export type QuickNote = {
   text: string;
   source: 'voice' | 'selection' | 'share';
   createdAt: number;
+  points?: number;
   /** Set while a reminder is repeating today. */
   remindEvery?: number;
   remindAt?: number;
@@ -23,6 +24,7 @@ type QuickNotesNativeModule = {
   list: () => Promise<QuickNote[]>;
   put: (id: string, text: string, source: QuickNote['source'], createdAt: number) => Promise<null>;
   edit: (id: string, text: string) => Promise<null>;
+  addPoints: (id: string, change: number) => Promise<null>;
   remove: (id: string) => Promise<null>;
   setReminder: (id: string, everyMinutes: number) => Promise<null>;
 };
@@ -36,8 +38,7 @@ function requireNative() {
 
 export const quickNotes = {
   async list() {
-    const notes = await requireNative().list();
-    return notes.sort((first, second) => second.createdAt - first.createdAt);
+    return requireNative().list();
   },
   async addVoice(text: string) {
     const createdAt = Date.now();
@@ -46,10 +47,15 @@ export const quickNotes = {
   },
   async restore(note: QuickNote) {
     await requireNative().put(note.id, note.text, note.source, note.createdAt);
+    if (note.points) await requireNative().addPoints(note.id, note.points);
     if (note.remindEvery) await requireNative().setReminder(note.id, note.remindEvery);
   },
   async edit(id: string, text: string) {
     await requireNative().edit(id, text);
+  },
+  /** A negative change takes points back. Points never go below zero. */
+  async addPoints(id: string, change: number) {
+    await requireNative().addPoints(id, change);
   },
   async remove(id: string) {
     await requireNative().remove(id);

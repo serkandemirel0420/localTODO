@@ -56,6 +56,13 @@ class RoutineNotificationPolicyTest {
     assertEquals(date(1, 35), next(preserveRoutineIntervalSchedule(night, null, false)))
   }
 
+  @Test fun fifteenMinuteRoutinesKeepTheirTimerAndResumeAfterQuietHours() {
+    val id = "local-todo:todo-alarm:todo-a:habit:15min"
+    val existing = request(id, date(10, 5), 900)
+    assertEquals(date(10, 5), next(preserveRoutineIntervalSchedule(request(id, date(10, 14), 900), existing, true)))
+    assertEquals(date(7), next(preserveRoutineIntervalSchedule(request(id, date(0, 5), 900), null, true)))
+  }
+
   @Test fun changedIntervalsUseNewTimerAndNormalRemindersStayUntouched() {
     val changed = request(routine, date(15), 259200)
     assertEquals(date(15), next(preserveRoutineIntervalSchedule(changed, request(routine, date(10)), true)))

@@ -1,8 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Platform, Pressable, SafeAreaView, Share, StatusBar, StyleSheet, Text, View } from 'react-native';
-import { FlatList, GestureHandlerRootView, Swipeable, TouchableOpacity as GestureTouchableOpacity } from 'react-native-gesture-handler';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Modal, Platform, Pressable, SafeAreaView, Share, StatusBar, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, GestureHandlerRootView, Swipeable } from 'react-native-gesture-handler';
+import { triggerSubtleHaptic } from '../haptics';
 import { formatReminderInterval, quickNotes, type QuickNote } from '../quickNotes';
+import { arrangeQuickNotes, type QuickNoteSort } from '../quickNotesList';
+import { FocusGlow } from './FocusGlow';
 import { QuickNoteEditor } from './QuickNoteEditor';
 import { QuickNoteReminderModal } from './QuickNoteReminderModal';
 import {
@@ -16,11 +20,16 @@ import {
   THEME_BORDER,
   THEME_CARD,
   THEME_DANGER,
+  THEME_SUCCESS,
+  THEME_SUCCESS_SOFT,
   THEME_TEXT,
   THEME_TEXT_BODY,
   THEME_TEXT_SECONDARY,
   THEME_TEXT_TERTIARY,
 } from '../theme';
+
+const SORT_KEY = 'local-todo.quick-notes-sort.v1';
+const SORTS: { id: QuickNoteSort; label: string }[] = [{ id: 'points', label: 'Points' }, { id: 'latest', label: 'Latest' }];
 
 const SOURCES = {
   voice: { icon: 'mic-outline', label: 'Voice' },
@@ -34,13 +43,17 @@ const formatCreatedAt = (createdAt: number) => new Date(createdAt).toLocaleStrin
 
 const formatTime = (time: number) => new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
-function QuickNoteRow({ note, onDelete, onEdit, onRemind }: {
+function QuickNoteRow({ focusedAt, note, onAddPoint, onDelete, onEdit, onRemind }: {
+  /** When a notification pointed at this note. */
+  focusedAt?: number;
   note: QuickNote;
+  onAddPoint: () => void;
   onDelete: () => void;
   onEdit: () => void;
   onRemind: () => void;
 }) {
   const swipe = useRef<Swipeable>(null);
+  const points = note.points ?? 0;
   return (
     <Swipeable
       ref={swipe}
@@ -48,7 +61,15 @@ function QuickNoteRow({ note, onDelete, onEdit, onRemind }: {
       leftThreshold={40}
       onSwipeableOpen={(side) => { if (side === 'left') swipe.current?.close(); }}
       // Runs when the finger lifts. onSwipeableOpen waits for the row to stop moving, which feels slow.
-      onSwipeableWillOpen={(side) => { if (side === 'left') onRemind(); }}
+      onSwipeableWillOpen={(side) => {
+        if (side === 'left') {
+          onRemind();
+          return;
+        }
+        // Spring straight back, so the next swipe can add another point.
+        requestAnimationFrame(() => swipe.current?.close());
+        onAddPoint();
+      }}
       overshootLeft={false}
       overshootRight={false}
       renderLeftActions={() => (
@@ -58,22 +79,24 @@ function QuickNoteRow({ note, onDelete, onEdit, onRemind }: {
         </View>
       )}
       renderRightActions={() => (
-        <GestureTouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel="Delete note"
-          containerStyle={styles.actionContainer}
-          onPress={onDelete}
-          style={[styles.action, styles.deleteAction]}
-        >
-          <Ionicons name="trash-outline" size={22} color="#FFFFFF" />
-          <Text style={styles.actionText}>Delete</Text>
-        </GestureTouchableOpacity>
+        <View style={[styles.action, styles.pointAction]}>
+          <Ionicons name="star" size={22} color={THEME_SUCCESS} />
+          <Text style={[styles.actionText, styles.pointText]}>+1 point</Text>
+        </View>
       )}
       rightThreshold={40}
     >
       <Pressable
-        accessibilityActions={[{ name: 'remind', label: 'Set reminder' }, { name: 'delete', label: 'Delete note' }]}
-        onAccessibilityAction={({ nativeEvent }) => (nativeEvent.actionName === 'delete' ? onDelete() : onRemind())}
+        accessibilityActions={[
+          { name: 'point', label: 'Add a point' },
+          { name: 'remind', label: 'Set reminder' },
+          { name: 'delete', label: 'Delete note' },
+        ]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === 'point') onAddPoint();
+          else if (nativeEvent.actionName === 'delete') onDelete();
+          else onRemind();
+        }}
         accessibilityHint="Tap to edit, hold to share or copy"
         onLongPress={() => { Share.share({ message: note.text }).catch(() => undefined); }}
         onPress={onEdit}
@@ -83,6 +106,12 @@ function QuickNoteRow({ note, onDelete, onEdit, onRemind }: {
         <View style={styles.cardFooter}>
           <Ionicons name={SOURCES[note.source].icon} size={14} color={THEME_TEXT_TERTIARY} />
           <Text style={styles.meta}>{`${SOURCES[note.source].label} · ${formatCreatedAt(note.createdAt)}`}</Text>
+          {points ? (
+            <View accessible accessibilityLabel={`${points} ${points === 1 ? 'point' : 'points'}`} style={styles.points}>
+              <Ionicons name="star" size={12} color={THEME_SUCCESS} />
+              <Text style={styles.pointsText}>{points}</Text>
+            </View>
+          ) : null}
         </View>
         {note.remindEvery && note.remindAt ? (
           <View style={styles.reminder}>
@@ -92,14 +121,17 @@ function QuickNoteRow({ note, onDelete, onEdit, onRemind }: {
             </Text>
           </View>
         ) : null}
+        {focusedAt ? <FocusGlow key={focusedAt} radius={RADIUS_LG} /> : null}
       </Pressable>
     </Swipeable>
   );
 }
 
-export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }: {
+export function QuickNotesScreen({ children, focus, recordDisabled, onClose, onRecord }: {
   /** The voice sheet, which must be inside this modal to appear above it. */
   children?: React.ReactNode;
+  /** The note whose notification was tapped. */
+  focus: { id: string; at: number } | null;
   recordDisabled: boolean;
   onClose: () => void;
   onRecord: () => void;
@@ -109,6 +141,36 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
   const [editingNote, setEditingNote] = useState<QuickNote | null>(null);
   const [reminderNote, setReminderNote] = useState<QuickNote | null>(null);
   const [error, setError] = useState('');
+  const [sort, setSort] = useState<QuickNoteSort>('points');
+  const sorted = useMemo(() => arrangeQuickNotes(notes ?? [], sort), [notes, sort]);
+  // Same reach space as the other lists: pull down to bring the top within thumb reach.
+  const reachSpace = Math.round(useWindowDimensions().height * 0.42);
+  const [listHeight, setListHeight] = useState(0);
+  const list = useRef<FlatList<QuickNote>>(null);
+
+  const centeredFocus = useRef(0);
+  const centerFocus = () => {
+    const index = focus ? sorted.findIndex((note) => note.id === focus.id) : -1;
+    if (index >= 0) list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.5 });
+    return index >= 0;
+  };
+  const centerFocusRef = useRef(centerFocus);
+  centerFocusRef.current = centerFocus;
+  useEffect(() => {
+    if (!focus || !listHeight || centeredFocus.current === focus.at) return undefined;
+    // Wait for the rows to be measured.
+    const timer = setTimeout(() => { if (centerFocusRef.current()) centeredFocus.current = focus.at; }, 150);
+    return () => clearTimeout(timer);
+  }, [focus, listHeight, notes]);
+
+  useEffect(() => {
+    AsyncStorage.getItem(SORT_KEY).then((saved) => { if (saved === 'latest') setSort(saved); }).catch(() => undefined);
+  }, []);
+  const chooseSort = (next: QuickNoteSort) => {
+    setSort(next);
+    list.current?.scrollToOffset({ offset: reachSpace, animated: true });
+    AsyncStorage.setItem(SORT_KEY, next).catch(() => undefined);
+  };
 
   useEffect(() => {
     let latest = 0;
@@ -125,6 +187,10 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
     return () => { latest = -1; unsubscribe(); };
   }, []);
 
+  const addPoint = (note: QuickNote) => {
+    triggerSubtleHaptic();
+    quickNotes.addPoints(note.id, 1).catch(() => setError('Could not add the point. Try again.'));
+  };
   const deleteNote = (note: QuickNote) => {
     quickNotes.remove(note.id).then(() => setDeleted(note)).catch(() => setError('Could not delete the note. Try again.'));
   };
@@ -159,10 +225,43 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
           {notes?.length ? <View style={styles.count}><Text style={styles.countText}>{notes.length}</Text></View> : null}
         </View>
         {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-        {notes ? (
+        <View style={styles.flex} onLayout={({ nativeEvent }) => setListHeight(nativeEvent.layout.height)}>
+        {notes && listHeight ? (
           <FlatList
-            contentContainerStyle={notes.length ? styles.list : styles.emptyList}
-            data={notes}
+            key={notes.length ? 'notes' : 'empty'}
+            ref={list}
+            contentContainerStyle={notes.length ? [
+              styles.list,
+              { minHeight: listHeight + reachSpace },
+              // Lets the last note reach the middle too.
+              focus && { paddingBottom: listHeight / 2 },
+            ] : styles.emptyList}
+            contentOffset={{ x: 0, y: notes.length ? reachSpace : 0 }}
+            data={sorted}
+            onScrollToIndexFailed={({ averageItemLength, index }) => {
+              // Rows far below are not measured yet. Get close, then center.
+              list.current?.scrollToOffset({ offset: reachSpace + averageItemLength * index, animated: false });
+              setTimeout(() => centerFocusRef.current(), 150);
+            }}
+            ListHeaderComponent={notes.length ? (
+              <View>
+                <View pointerEvents="none" style={{ height: reachSpace }} />
+                <View style={styles.sorts}>
+                  {SORTS.map(({ id, label }) => (
+                    <Pressable
+                      key={id}
+                      accessibilityLabel={`Sort by ${label.toLowerCase()}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: sort === id }}
+                      onPress={() => chooseSort(id)}
+                      style={[styles.sort, sort === id && styles.sortSelected]}
+                    >
+                      <Text style={[styles.sortText, sort === id && styles.sortTextSelected]}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
             keyExtractor={(note) => note.id}
             ListEmptyComponent={(
               <View style={styles.empty}>
@@ -173,10 +272,12 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
                 </Text>
               </View>
             )}
-            ListFooterComponent={notes.length ? <Text style={styles.hint}>Tap to edit, hold to share. Swipe right to remind, left to delete.</Text> : null}
+            ListFooterComponent={notes.length ? <Text style={styles.hint}>Swipe left to add a point, right to remind. Tap to edit or delete, hold to share.</Text> : null}
             renderItem={({ item }) => (
               <QuickNoteRow
+                focusedAt={focus?.id === item.id ? focus.at : undefined}
                 note={item}
+                onAddPoint={() => addPoint(item)}
                 onDelete={() => deleteNote(item)}
                 onEdit={() => setEditingNote(item)}
                 onRemind={() => setReminderNote(item)}
@@ -185,6 +286,7 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
             style={styles.flex}
           />
         ) : <View style={styles.flex}>{error ? null : <ActivityIndicator color={THEME_ACCENT} style={styles.flex} />}</View>}
+        </View>
         <View style={styles.controls}>
           <Pressable
             accessibilityRole="button"
@@ -199,7 +301,13 @@ export function QuickNotesScreen({ children, recordDisabled, onClose, onRecord }
           </Pressable>
         </View>
         {children}
-        {editingNote ? <QuickNoteEditor note={editingNote} onClose={() => setEditingNote(null)} /> : null}
+        {editingNote ? (
+          <QuickNoteEditor
+            note={editingNote}
+            onClose={() => setEditingNote(null)}
+            onDelete={(note) => { setEditingNote(null); deleteNote(note); }}
+          />
+        ) : null}
         {reminderNote ? (
           <QuickNoteReminderModal
             note={reminderNote}
@@ -224,6 +332,11 @@ const styles = StyleSheet.create({
   undo: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 19, backgroundColor: THEME_ACCENT_SOFT },
   count: { backgroundColor: THEME_ACCENT_SOFT, borderRadius: RADIUS_MD, paddingHorizontal: 11, paddingVertical: 7 },
   countText: { fontFamily: APP_FONT_FAMILY, color: THEME_ACCENT, fontSize: 13, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
+  sorts: { flexDirection: 'row', backgroundColor: THEME_BORDER, borderRadius: RADIUS_MD, padding: 3 },
+  sort: { flex: 1, minHeight: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
+  sortSelected: { backgroundColor: THEME_CARD, elevation: 1 },
+  sortText: { fontFamily: APP_FONT_FAMILY, color: THEME_TEXT_SECONDARY, fontSize: 14, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
+  sortTextSelected: { color: THEME_ACCENT },
   list: { paddingHorizontal: 16, paddingBottom: 16, gap: 10 },
   card: { backgroundColor: THEME_CARD, borderRadius: RADIUS_LG, borderWidth: StyleSheet.hairlineWidth, borderColor: THEME_BORDER, paddingHorizontal: 15, paddingTop: 14, paddingBottom: 10 },
   noteText: { fontFamily: APP_FONT_FAMILY, color: THEME_TEXT_BODY, fontSize: 15.5, lineHeight: 23 },
@@ -232,9 +345,11 @@ const styles = StyleSheet.create({
   reminder: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 7 },
   reminderText: { fontFamily: APP_FONT_FAMILY, color: THEME_ACCENT, fontSize: 12.5, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
   swipeShell: { borderRadius: RADIUS_LG, overflow: 'hidden' },
-  actionContainer: { height: '100%' },
   action: { width: 88, height: '100%', alignItems: 'center', justifyContent: 'center', gap: 4 },
-  deleteAction: { backgroundColor: THEME_DANGER },
+  pointAction: { backgroundColor: THEME_SUCCESS_SOFT },
+  pointText: { color: THEME_SUCCESS },
+  points: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: THEME_SUCCESS_SOFT, borderRadius: 10, paddingHorizontal: 8, paddingVertical: 3 },
+  pointsText: { fontFamily: APP_FONT_FAMILY, color: THEME_SUCCESS, fontSize: 12.5, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
   remindAction: { backgroundColor: THEME_ACCENT_SOFT },
   actionText: { fontFamily: APP_FONT_FAMILY, color: '#FFFFFF', fontSize: 12, fontWeight: FONT_SEMIBOLD, includeFontPadding: false },
   remindText: { color: THEME_ACCENT },

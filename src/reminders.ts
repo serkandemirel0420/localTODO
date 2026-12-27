@@ -9,6 +9,7 @@ const LEGACY_NOT_REPEATING_ITEMS_FILTER_VALUE = 'filter:not-repeating-items';
 
 export type RepeatPreset = 'none' | 'daily' | 'weekly' | 'monthly' | 'yearly';
 export type HabitInterval =
+  | '15min' | '30min'
   | '1h' | '2h' | '3h' | '4h' | '5h' | '6h'
   | '7h' | '8h' | '9h' | '10h' | '11h' | '12h'
   | '1d' | '2d' | '3d' | '4d' | '5d' | '6d' | '7d'
@@ -16,6 +17,7 @@ export type HabitInterval =
   | '1m';
 
 export const HABIT_INTERVAL_VALUES: readonly HabitInterval[] = [
+  '15min', '30min',
   '1h', '2h', '3h', '4h', '5h', '6h',
   '7h', '8h', '9h', '10h', '11h', '12h',
   '1d', '2d', '3d', '4d', '5d', '6d', '7d',
@@ -23,7 +25,7 @@ export const HABIT_INTERVAL_VALUES: readonly HabitInterval[] = [
   '1m',
 ];
 
-/** Kept for compatibility with the existing reminder API; values now include day/week/month units. */
+/** Kept for compatibility with the existing reminder API; values now include minute/day/week/month units. */
 export type HabitIntervalHours = HabitInterval;
 
 export type ReminderTime = {
@@ -120,17 +122,20 @@ const normalizeReminderTime = (time: ReminderTime | null): ReminderTime | null =
 
 export type HabitIntervalParts = {
   amount: number;
-  unit: 'h' | 'd' | 'w' | 'm';
+  /** 'm' is a month. */
+  unit: 'min' | 'h' | 'd' | 'w' | 'm';
 };
 
 export const getHabitIntervalParts = (interval: HabitInterval): HabitIntervalParts => ({
   amount: Number.parseInt(interval, 10),
-  unit: interval.slice(-1) as HabitIntervalParts['unit'],
+  unit: interval.replace(/^\d+/, '') as HabitIntervalParts['unit'],
 });
 
 export const formatHabitIntervalLabel = (interval: HabitInterval): string => {
   const { amount, unit } = getHabitIntervalParts(interval);
-  const unitLabel = unit === 'h'
+  const unitLabel = unit === 'min'
+    ? 'minute'
+    : unit === 'h'
     ? 'hour'
     : unit === 'd'
       ? 'day'

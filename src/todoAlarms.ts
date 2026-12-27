@@ -613,7 +613,7 @@ const createLongHabitTrigger = (
     };
   }
 
-  const secondsPerUnit = unit === 'd' ? 86_400 : 604_800;
+  const secondsPerUnit = unit === 'min' ? 60 : unit === 'd' ? 86_400 : 604_800;
   return {
     channelId: TODO_ALARM_CHANNEL_ID,
     repeats: true,

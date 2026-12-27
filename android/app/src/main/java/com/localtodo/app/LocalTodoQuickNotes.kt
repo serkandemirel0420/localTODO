@@ -42,7 +42,15 @@ internal object QuickNoteStore {
     save(context, load(context).filter { it.getString("id") != id } + note)
   }
 
-  /** Changes only the text, so the date and a running reminder stay. */
+  @Synchronized
+  fun addPoints(context: Context, id: String, change: Int) {
+    val notes = load(context)
+    val note = notes.first { it.getString("id") == id }
+    note.put("points", (note.optInt("points") + change).coerceAtLeast(0))
+    save(context, notes)
+  }
+
+  /** Changes only the text, so the date, points and a running reminder stay. */
   @Synchronized
   fun edit(context: Context, id: String, text: String) {
     require(text.isNotBlank()) { "The note is empty." }
@@ -127,6 +135,7 @@ class QuickNotesModule(private val context: ReactApplicationContext) : ReactCont
           putString("text", note.getString("text"))
           putString("source", note.getString("source"))
           putDouble("createdAt", note.getLong("createdAt").toDouble())
+          putInt("points", note.optInt("points"))
           if (note.has("remindAt")) {
             putInt("remindEvery", note.getInt("remindEvery"))
             putDouble("remindAt", note.getLong("remindAt").toDouble())
@@ -143,6 +152,11 @@ class QuickNotesModule(private val context: ReactApplicationContext) : ReactCont
 
   @ReactMethod fun edit(id: String, text: String, promise: Promise) = settle(promise) {
     QuickNoteStore.edit(context, id, text)
+    null
+  }
+
+  @ReactMethod fun addPoints(id: String, change: Double, promise: Promise) = settle(promise) {
+    QuickNoteStore.addPoints(context, id, change.toInt())
     null
   }
 

@@ -74,7 +74,7 @@ internal object QuickNoteReminders {
     }
     val id = note.getString("id")
     val open = Intent(
-      Intent.ACTION_VIEW, Uri.parse("${context.packageName}://widget/quick-notes"), context, MainActivity::class.java,
+      Intent.ACTION_VIEW, Uri.parse("${context.packageName}://widget/quick-notes?id=${Uri.encode(id)}"), context, MainActivity::class.java,
     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     val builder = NotificationCompat.Builder(context, CHANNEL)
       .setSmallIcon(R.drawable.ic_notification_reminder)
